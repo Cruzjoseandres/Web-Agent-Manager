@@ -22,6 +22,7 @@ namespace WebAgentManagerApp
                 Owner = owner,
                 ResizeMode = ResizeMode.NoResize,
                 Background = AppleTheme.WindowBackground,
+                Foreground = AppleTheme.PrimaryText,
                 UseLayoutRounding = true,
                 FontFamily = AppleTheme.InterfaceFont
             };

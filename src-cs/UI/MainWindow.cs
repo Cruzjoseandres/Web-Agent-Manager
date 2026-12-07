@@ -52,9 +52,12 @@ namespace WebAgentManagerApp
         private Border statusIconCircle;
         private Button updateButton;
         private UpdateReleaseInfo availableUpdate;
+        private string updateProgressLabel;
+        private string updateProgressIcon;
         private TextBlock txtActiveBadge;
         private TextBlock txtActiveDetails;
         private StackPanel cardsPanel;
+        private ScrollViewer cardsScroll;
         private TextBlock txtToast;
         private TextBox txtSearch;
         private TextBlock txtSearchSummary;
@@ -62,7 +65,9 @@ namespace WebAgentManagerApp
         public MainWindow()
         {
             InitializePaths();
-            InitializeWindowLayout();
+            AppleTheme.SetDarkMode(AppleTheme.LoadThemePreference(Path.GetDirectoryName(configFile)));
+            InitializeWindow();
+            BuildWindowLayout();
             InstallerExtractor.CleanupRogueGlobalInstall(versionsDir);
             ScanAllVersions();
             LoadClients();
@@ -127,7 +132,7 @@ namespace WebAgentManagerApp
             PathHelper.GetPermanentExePath();
         }
 
-        private void InitializeWindowLayout()
+        private void InitializeWindow()
         {
             Title = "TOTVS WebAgent Manager";
             Width = 920;
@@ -135,7 +140,6 @@ namespace WebAgentManagerApp
             MinWidth = 760;
             MinHeight = 560;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            Background = AppleTheme.WindowBackground;
             FontFamily = AppleTheme.InterfaceFont;
 
             try
@@ -149,6 +153,12 @@ namespace WebAgentManagerApp
                 }
             }
             catch { }
+        }
+
+        private Button BuildWindowLayout(string search = "")
+        {
+            Background = AppleTheme.WindowBackground;
+            Foreground = AppleTheme.PrimaryText;
 
             Grid mainGrid = new Grid();
             mainGrid.Margin = new Thickness(20);
@@ -185,7 +195,17 @@ namespace WebAgentManagerApp
             };
             headerStack.Children.Add(WithIcon("layers", titleTxt, AppleTheme.SystemBlue, 22));
             headerStack.Children.Add(subTxt);
-            headerBorder.Child = headerStack;
+            var header = new DockPanel();
+            bool dark = AppleTheme.IsDarkMode;
+            Button btnTheme = WpfControlHelper.CreateGhostButton(dark ? "Claro" : "Oscuro", dark ? "sun" : "moon");
+            btnTheme.ToolTip = "Cambiar entre modo claro y modo oscuro";
+            btnTheme.Margin = new Thickness(12, 0, 0, 0);
+            btnTheme.VerticalAlignment = VerticalAlignment.Center;
+            btnTheme.Click += (s, e) => ToggleTheme();
+            DockPanel.SetDock(btnTheme, Dock.Right);
+            header.Children.Add(btnTheme);
+            header.Children.Add(headerStack);
+            headerBorder.Child = header;
             Grid.SetRow(headerBorder, 0);
             mainGrid.Children.Add(headerBorder);
 
@@ -206,20 +226,20 @@ namespace WebAgentManagerApp
 
             statusIconCircle = new Border
             {
-                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D1E7DD")),
+                Background = AppleTheme.SuccessTintBackground,
                 CornerRadius = new CornerRadius(20),
                 Width = 40,
                 Height = 40,
                 Margin = new Thickness(0, 0, 14, 0)
             };
-            statusIconCircle.Child = AppleTheme.CreateVectorIcon("check", 19, AppleTheme.SuccessText);
+            statusIconCircle.Child = AppleTheme.CreateVectorIcon("check", 19, AppleTheme.SuccessStatusText);
             Grid.SetColumn(statusIconCircle, 0);
             statusGrid.Children.Add(statusIconCircle);
 
             StackPanel statusInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             StackPanel line1 = new StackPanel { Orientation = Orientation.Horizontal };
             line1.Children.Add(new TextBlock { Text = "Agentes en Windows: ", FontSize = 13, Foreground = AppleTheme.SecondaryText });
-            txtActiveBadge = new TextBlock { Text = "Cargando...", FontSize = 14, FontWeight = FontWeights.Bold, Foreground = AppleTheme.SuccessText };
+            txtActiveBadge = new TextBlock { Text = "Cargando...", FontSize = 14, FontWeight = FontWeights.Bold, Foreground = AppleTheme.SuccessStatusText };
             line1.Children.Add(txtActiveBadge);
             statusInfo.Children.Add(line1);
 
@@ -275,7 +295,7 @@ namespace WebAgentManagerApp
             };
             searchGrid.Children.Add(WithIcon("search", searchLabel, AppleTheme.SecondaryText));
 
-            txtSearch = WpfControlHelper.CreateStyledTextBox();
+            txtSearch = WpfControlHelper.CreateStyledTextBox(initialText: search);
             txtSearch.MaxLength = 200;
             txtSearch.ToolTip = "Busca por nombre de cliente, ambiente o dirección IP/URL.";
             Grid.SetColumn(txtSearch, 1);
@@ -283,8 +303,8 @@ namespace WebAgentManagerApp
 
             Button btnClearSearch = WpfControlHelper.CreateGhostButton("Limpiar", "close");
             btnClearSearch.Margin = new Thickness(8, 0, 0, 0);
-            btnClearSearch.IsEnabled = false;
-            btnClearSearch.Opacity = 0.55;
+            btnClearSearch.IsEnabled = !string.IsNullOrWhiteSpace(search);
+            btnClearSearch.Opacity = btnClearSearch.IsEnabled ? 1.0 : 0.55;
             btnClearSearch.Click += (s, e) =>
             {
                 txtSearch.Clear();
@@ -366,7 +386,7 @@ namespace WebAgentManagerApp
             mainGrid.Children.Add(toolbarSection);
 
             // 4. LISTA DE TARJETAS DE CLIENTES Y AMBIENTES
-            ScrollViewer scroll = new ScrollViewer
+            cardsScroll = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -374,9 +394,9 @@ namespace WebAgentManagerApp
                 Margin = new Thickness(0, 0, 0, 14)
             };
             cardsPanel = new StackPanel { Orientation = Orientation.Vertical };
-            scroll.Content = cardsPanel;
-            Grid.SetRow(scroll, 3);
-            mainGrid.Children.Add(scroll);
+            cardsScroll.Content = cardsPanel;
+            Grid.SetRow(cardsScroll, 3);
+            mainGrid.Children.Add(cardsScroll);
 
             // 5. BARRA INFERIOR (FOOTER)
             Border footerBorder = new Border
@@ -411,6 +431,10 @@ namespace WebAgentManagerApp
             updateButton = WpfControlHelper.CreateSecondaryButton("Buscar actualizaciones", "refresh");
             updateButton.Margin = new Thickness(0, 0, 8, 0);
             updateButton.Click += OnUpdateClick;
+            if (updateProgressLabel == null)
+                ResetUpdateButton();
+            else
+                SetUpdateProgress(updateProgressLabel, updateProgressIcon);
             footerButtons.Children.Add(updateButton);
             footerButtons.Children.Add(btnUninstall);
 
@@ -435,6 +459,30 @@ namespace WebAgentManagerApp
             mainGrid.Children.Add(footerBorder);
 
             Content = mainGrid;
+            return btnTheme;
+        }
+
+        private void ToggleTheme()
+        {
+            string search = txtSearch.Text;
+            double scrollOffset = cardsScroll.VerticalOffset;
+            AppleTheme.ToggleDarkMode();
+            AppleTheme.SaveThemePreference(Path.GetDirectoryName(configFile), AppleTheme.IsDarkMode);
+            Button themeButton = BuildWindowLayout(search);
+            RefreshUI(false);
+            cardsScroll.ScrollToVerticalOffset(scrollOffset);
+            themeButton.Focus();
+
+            string message = AppleTheme.IsDarkMode ? "Modo oscuro activado." : "Modo claro activado.";
+            ShowToast(message);
+            TextBlock toast = txtToast;
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            timer.Tick += (s, e) =>
+            {
+                timer.Stop();
+                if (toast.Text == message) toast.Text = "";
+            };
+            timer.Start();
         }
 
         private async void OnWindowLoaded(object sender, RoutedEventArgs e)
@@ -445,8 +493,7 @@ namespace WebAgentManagerApp
 
         private async Task CheckForUpdatesAsync(bool manual)
         {
-            updateButton.IsEnabled = false;
-            SetButtonLabel(updateButton, "Buscando…", "refresh");
+            SetUpdateProgress("Buscando…", "refresh");
             try
             {
                 var release = await UpdateService.CheckForUpdatesAsync();
@@ -478,12 +525,11 @@ namespace WebAgentManagerApp
                 "Actualizar WebAgent Manager", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
 
-            updateButton.IsEnabled = false;
-            SetButtonLabel(updateButton, "Descargando…", "download");
+            SetUpdateProgress("Descargando…", "download");
             IProgress<int> progress = new Progress<int>(percentage =>
             {
                 if (!updateButton.IsEnabled)
-                    SetButtonLabel(updateButton, percentage == 100 ? "Abriendo instalador…"
+                    SetUpdateProgress(percentage == 100 ? "Abriendo instalador…"
                         : "Descargando " + percentage + "%", "download");
             });
             try
@@ -503,10 +549,20 @@ namespace WebAgentManagerApp
 
         private void ResetUpdateButton()
         {
+            updateProgressLabel = null;
+            updateProgressIcon = null;
             string label = availableUpdate == null ? "Buscar actualizaciones"
                 : "Actualizar (v" + availableUpdate.TagName.TrimStart('v', 'V') + ")";
             SetButtonLabel(updateButton, label, availableUpdate == null ? "refresh" : "download");
             updateButton.IsEnabled = true;
+        }
+
+        private void SetUpdateProgress(string label, string icon)
+        {
+            updateProgressLabel = label;
+            updateProgressIcon = icon;
+            SetButtonLabel(updateButton, label, icon);
+            updateButton.IsEnabled = false;
         }
 
         private static void SetButtonLabel(Button button, string label, string icon)
@@ -1048,12 +1104,12 @@ namespace WebAgentManagerApp
             if (runningEnvsList.Count > 0)
             {
                 bool hasRogue21021 = activePorts.Any(p => p.Port == 21021);
-                statusIconCircle.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hasRogue21021 ? "#FFF3CD" : "#D1E7DD"));
+                statusIconCircle.Background = hasRogue21021 ? AppleTheme.WarningTintBackground : AppleTheme.SuccessTintBackground;
                 statusIconCircle.Child = AppleTheme.CreateVectorIcon(hasRogue21021 ? "bolt" : "check", 19,
-                    hasRogue21021 ? AppleTheme.BrushFromHex("#875000") : AppleTheme.SuccessText);
+                    hasRogue21021 ? AppleTheme.WarningText : AppleTheme.SuccessStatusText);
 
                 txtActiveBadge.Text = string.Join("  \u2022  ", runningEnvsList.ToArray());
-                txtActiveBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hasRogue21021 ? "#664D03" : "#0F5132"));
+                txtActiveBadge.Foreground = hasRogue21021 ? AppleTheme.WarningText : AppleTheme.SuccessStatusText;
 
                 if (hasRogue21021 && !activePorts.Any(p => p.Port != 21021))
                 {
@@ -1093,8 +1149,8 @@ namespace WebAgentManagerApp
                 if (isRunning)
                 {
 
-                    b.StatusPill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D1E7DD"));
-                    b.StatusTxt.Foreground = AppleTheme.SuccessText;
+                    b.StatusPill.Background = AppleTheme.SuccessTintBackground;
+                    b.StatusTxt.Foreground = AppleTheme.SuccessStatusText;
                     if (po != null && po.HasEstablishedConnection)
                     {
                         b.StatusTxt.Text = "Conectado al Navegador (PID " + po.Pid + ")";
@@ -1390,7 +1446,7 @@ namespace WebAgentManagerApp
                                     string currentBrowserUrl = browserUrl;
                                     Hyperlink serverLink = new Hyperlink(new Run(env.ServerIp.Trim()))
                                     {
-                                        Foreground = AppleTheme.SystemBlue,
+                                        Foreground = AppleTheme.BlueHover,
                                         Cursor = Cursors.Hand,
                                         ToolTip = "Abrir en el navegador predeterminado"
                                     };
@@ -1437,8 +1493,8 @@ namespace WebAgentManagerApp
 
                         if (isRunning)
                         {
-                            statusPill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D1E7DD"));
-                            statusTxt.Foreground = AppleTheme.SuccessText;
+                            statusPill.Background = AppleTheme.SuccessTintBackground;
+                            statusTxt.Foreground = AppleTheme.SuccessStatusText;
                             if (po != null && po.HasEstablishedConnection)
                             {
                                 statusTxt.Text = "Conectado al Navegador (PID " + po.Pid + ")";
@@ -1565,7 +1621,7 @@ namespace WebAgentManagerApp
         private void ShowToast(string message)
         {
             txtToast.Text = message;
-            txtToast.Foreground = AppleTheme.SuccessText;
+            txtToast.Foreground = AppleTheme.SuccessStatusText;
         }
 
         private void OpenClientDialog(ClientItem existingClient)

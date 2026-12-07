@@ -1,5 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace WebAgentManagerApp.Tests
 {
@@ -8,6 +15,7 @@ namespace WebAgentManagerApp.Tests
         private static int failures;
         private static int passed;
 
+        [STAThread]
         public static int Main()
         {
             Run("Agrega http a una IP sin esquema", TestAddsHttpToRawAddress);
@@ -27,6 +35,9 @@ namespace WebAgentManagerApp.Tests
             Run("Ignora SYN_SENT y solo activa agentes en estado LISTENING", TestParseWebAgentPortsIgnoresSynSent);
             Run("Detecta puertos locales libres u ocupados mediante Socket.Bind", TestCanBindLocalPort);
             Run("Genera argumentos silenciosos con /currentuser y comandos seguros de desinstalacion", TestSilentArgsAndUninstallCleanup);
+            Run("Alterna la paleta de AppleTheme y crea los iconos de tema", TestThemePalette);
+            Run("Persiste la preferencia de tema", TestThemePreference);
+            Run("Aplica las plantillas WPF en modo claro y oscuro", TestThemeControlTemplates);
 
             PortProtectionServiceTests.RunAll(Run);
             UpdateServiceTests.RunAll(Run);
@@ -39,6 +50,119 @@ namespace WebAgentManagerApp.Tests
 
             Console.Error.WriteLine("ERROR: " + failures + " prueba(s) fallaron.");
             return 1;
+        }
+
+        private static void TestThemePalette()
+        {
+            try
+            {
+                AppleTheme.SetDarkMode(false);
+                AssertEqual(false, AppleTheme.IsDarkMode);
+                AssertEqual("#FFF5F5F7", ((SolidColorBrush)AppleTheme.WindowBackground).Color.ToString());
+                AssertEqual("#FF1D1D1F", ((SolidColorBrush)AppleTheme.PrimaryText).Color.ToString());
+                AssertEqual(0.08, AppleTheme.CreateCardShadow().Opacity);
+                AppleTheme.ToggleDarkMode();
+                AssertEqual(true, AppleTheme.IsDarkMode);
+                AssertEqual("#FF1C1C1E", ((SolidColorBrush)AppleTheme.WindowBackground).Color.ToString());
+                AssertEqual("#FF2C2C2E", ((SolidColorBrush)AppleTheme.CardBackground).Color.ToString());
+                AssertEqual("#FFF5F5F7", ((SolidColorBrush)AppleTheme.PrimaryText).Color.ToString());
+                AssertEqual("#FF0A84FF", ((SolidColorBrush)AppleTheme.SystemBlue).Color.ToString());
+                AssertEqual(0.28, AppleTheme.CreateCardShadow().Opacity);
+                AssertEqual(false, AppleTheme.CreateVectorIcon("sun", 16, AppleTheme.PrimaryText).Data.Bounds.IsEmpty);
+                AssertEqual(false, AppleTheme.CreateVectorIcon("moon", 16, AppleTheme.PrimaryText).Data.Bounds.IsEmpty);
+                AppleTheme.ToggleDarkMode();
+                AssertEqual("#FFFFFFFF", ((SolidColorBrush)AppleTheme.CardBackground).Color.ToString());
+            }
+            finally
+            {
+                AppleTheme.SetDarkMode(false);
+            }
+        }
+
+        private static void TestThemePreference()
+        {
+            string configDir = Path.Combine(Path.GetTempPath(), "wam_theme_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string themeFile = Path.Combine(configDir, "theme.txt");
+                AssertEqual(false, AppleTheme.LoadThemePreference(configDir));
+                AppleTheme.SaveThemePreference(configDir, true);
+                AssertEqual("dark", File.ReadAllText(themeFile));
+                AssertEqual(true, AppleTheme.LoadThemePreference(configDir));
+                AppleTheme.SaveThemePreference(configDir, false);
+                AssertEqual("light", File.ReadAllText(themeFile));
+                AssertEqual(false, AppleTheme.LoadThemePreference(configDir));
+                AppleTheme.SaveThemePreference(themeFile, true);
+                AssertEqual(false, AppleTheme.LoadThemePreference(themeFile));
+            }
+            finally
+            {
+                if (Directory.Exists(configDir))
+                {
+                    File.Delete(Path.Combine(configDir, "theme.txt"));
+                    Directory.Delete(configDir);
+                }
+            }
+        }
+
+        private static void TestThemeControlTemplates()
+        {
+            try
+            {
+                foreach (bool dark in new[] { false, true })
+                {
+                    AppleTheme.SetDarkMode(dark);
+                    var form = new StackPanel();
+                    form.Children.Add(AppleTheme.CreateDialogHeading("Ambiente", "server"));
+                    form.Children.Add(WpfControlHelper.CreatePrimaryButton("Guardar", "check"));
+                    form.Children.Add(WpfControlHelper.CreateSecondaryButton("Cancelar"));
+                    form.Children.Add(WpfControlHelper.CreateGhostButton("Eliminar", "trash", true));
+                    form.Children.Add(WpfControlHelper.CreateIconButton("edit", "Editar"));
+                    form.Children.Add(WpfControlHelper.CreateStyledButton("Version", "#007AFF", false));
+                    form.Children.Add(WpfControlHelper.CreateBadge("Activo", "#D1E7DD", "#0F5132"));
+                    var editor = WpfControlHelper.CreateStyledTextBox("Buscar");
+                    form.Children.Add(editor);
+                    var combo = WpfControlHelper.CreateStyledComboBox(true);
+                    combo.Items.Add("web-agent-1.1.1-x64");
+                    combo.SelectedIndex = 0;
+                    form.Children.Add(combo);
+
+                    var hostParameters = new HwndSourceParameters("Prueba de tema");
+                    hostParameters.SetSize(480, 480);
+                    hostParameters.SetPosition(-10000, -10000);
+                    using (var host = new HwndSource(hostParameters))
+                    {
+                        host.RootVisual = AppleTheme.CreateDialogContent(form);
+                        form.UpdateLayout();
+                        AssertEqual(true, editor.Template.FindName("PART_ContentHost", editor) is ScrollViewer);
+                        AssertEqual(AppleTheme.PrimaryText, editor.CaretBrush);
+                        var comboEditor = (TextBox)combo.Template.FindName("PART_EditableTextBox", combo);
+                        AssertEqual("web-agent-1.1.1-x64", comboEditor.Text);
+                        AssertEqual(AppleTheme.PrimaryText, comboEditor.CaretBrush);
+                        comboEditor.Text = "version-personalizada";
+                        AssertEqual("version-personalizada", combo.Text);
+
+                        combo.IsDropDownOpen = true;
+                        try
+                        {
+                            combo.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+                            var popup = (Popup)combo.Template.FindName("PART_Popup", combo);
+                            AssertEqual(true, popup.IsOpen);
+                            var item = (ComboBoxItem)combo.ItemContainerGenerator.ContainerFromIndex(0);
+                            AssertEqual(AppleTheme.PrimaryText, item.Foreground);
+                            AssertEqual(AppleTheme.CardBackground, ((Border)popup.Child).Background);
+                        }
+                        finally
+                        {
+                            combo.IsDropDownOpen = false;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                AppleTheme.SetDarkMode(false);
+            }
         }
 
         private static void TestAddsHttpToRawAddress()

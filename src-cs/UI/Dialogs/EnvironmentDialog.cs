@@ -45,6 +45,7 @@ namespace WebAgentManagerApp
                 Owner = owner,
                 ResizeMode = ResizeMode.NoResize,
                 Background = AppleTheme.WindowBackground,
+                Foreground = AppleTheme.PrimaryText,
                 UseLayoutRounding = true,
                 FontFamily = AppleTheme.InterfaceFont
             };
@@ -91,6 +92,8 @@ namespace WebAgentManagerApp
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = AppleTheme.PrimaryText,
+                Background = AppleTheme.CardBackground,
+                BorderBrush = AppleTheme.ControlBorder,
                 Margin = new Thickness(0, 0, 0, 6)
             };
             form.Children.Add(chkHttps);

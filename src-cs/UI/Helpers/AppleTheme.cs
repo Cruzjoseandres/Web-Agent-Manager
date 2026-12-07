@@ -1,28 +1,114 @@
 using System;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
-using System.Windows.Shapes;
+using Path = System.Windows.Shapes.Path;
 
 namespace WebAgentManagerApp
 {
     public static class AppleTheme
     {
-        public static readonly Brush WindowBackground = BrushFromHex("#F5F5F7");
-        public static readonly Brush CardBackground = BrushFromHex("#FFFFFF");
-        public static readonly Brush SurfaceSecondary = BrushFromHex("#F2F2F7");
-        public static readonly Brush SubtleBorder = BrushFromHex("#E5E5EA");
-        public static readonly Brush ControlBorder = BrushFromHex("#D1D1D6");
-        public static readonly Brush SystemBlue = BrushFromHex("#007AFF");
-        public static readonly Brush BlueHover = BrushFromHex("#0066D6");
-        public static readonly Brush SuccessGreen = BrushFromHex("#34C759");
-        public static readonly Brush SuccessText = BrushFromHex("#1E8E3E");
-        public static readonly Brush WarningAmber = BrushFromHex("#FF9500");
-        public static readonly Brush DestructiveRed = BrushFromHex("#FF3B30");
-        public static readonly Brush PrimaryText = BrushFromHex("#1D1D1F");
-        public static readonly Brush SecondaryText = BrushFromHex("#6E6E73");
-        public static readonly Brush TertiaryText = BrushFromHex("#86868B");
+        private sealed class ThemeBrush
+        {
+            private readonly Brush light;
+            private readonly Brush dark;
+
+            public ThemeBrush(string lightHex, string darkHex)
+            {
+                light = BrushFromHex(lightHex);
+                dark = BrushFromHex(darkHex);
+            }
+
+            public Brush Active { get { return IsDarkMode ? dark : light; } }
+        }
+
+        private static readonly ThemeBrush WindowBackgroundColors = new ThemeBrush("#F5F5F7", "#1C1C1E");
+        private static readonly ThemeBrush CardBackgroundColors = new ThemeBrush("#FFFFFF", "#2C2C2E");
+        private static readonly ThemeBrush SurfaceSecondaryColors = new ThemeBrush("#F2F2F7", "#3A3A3C");
+        private static readonly ThemeBrush SubtleBorderColors = new ThemeBrush("#E5E5EA", "#38383A");
+        private static readonly ThemeBrush ControlBorderColors = new ThemeBrush("#D1D1D6", "#48484A");
+        private static readonly ThemeBrush SystemBlueColors = new ThemeBrush("#007AFF", "#0A84FF");
+        private static readonly ThemeBrush BlueHoverColors = new ThemeBrush("#0066D6", "#409CFF");
+        private static readonly ThemeBrush SuccessGreenColors = new ThemeBrush("#34C759", "#30D158");
+        private static readonly ThemeBrush SuccessTextColors = new ThemeBrush("#1E8E3E", "#32D74B");
+        private static readonly ThemeBrush WarningAmberColors = new ThemeBrush("#FF9500", "#FF9F0A");
+        private static readonly ThemeBrush DestructiveRedColors = new ThemeBrush("#FF3B30", "#FF453A");
+        private static readonly ThemeBrush PrimaryTextColors = new ThemeBrush("#1D1D1F", "#F5F5F7");
+        private static readonly ThemeBrush SecondaryTextColors = new ThemeBrush("#6E6E73", "#AEAEB2");
+        private static readonly ThemeBrush TertiaryTextColors = new ThemeBrush("#86868B", "#8E8E93");
+        private static readonly ThemeBrush AccentTileBackgroundColors = new ThemeBrush("#E8F2FF", "#173453");
+        private static readonly ThemeBrush DestructiveHoverBackgroundColors = new ThemeBrush("#FFF1F0", "#512825");
+        private static readonly ThemeBrush SuccessTintBackgroundColors = new ThemeBrush("#D1E7DD", "#183C28");
+        private static readonly ThemeBrush SuccessStatusTextColors = new ThemeBrush("#0F5132", "#32D74B");
+        private static readonly ThemeBrush WarningTintBackgroundColors = new ThemeBrush("#FFF3CD", "#483515");
+        private static readonly ThemeBrush WarningTextColors = new ThemeBrush("#664D03", "#FFBC57");
+        private static readonly ThemeBrush PrimaryButtonHoverColors = new ThemeBrush("#005BBF", "#409CFF");
+
+        public static Brush WindowBackground { get { return WindowBackgroundColors.Active; } }
+        public static Brush CardBackground { get { return CardBackgroundColors.Active; } }
+        public static Brush SurfaceSecondary { get { return SurfaceSecondaryColors.Active; } }
+        public static Brush SubtleBorder { get { return SubtleBorderColors.Active; } }
+        public static Brush ControlBorder { get { return ControlBorderColors.Active; } }
+        public static Brush SystemBlue { get { return SystemBlueColors.Active; } }
+        public static Brush BlueHover { get { return BlueHoverColors.Active; } }
+        public static Brush SuccessGreen { get { return SuccessGreenColors.Active; } }
+        public static Brush SuccessText { get { return SuccessTextColors.Active; } }
+        public static Brush WarningAmber { get { return WarningAmberColors.Active; } }
+        public static Brush DestructiveRed { get { return DestructiveRedColors.Active; } }
+        public static Brush PrimaryText { get { return PrimaryTextColors.Active; } }
+        public static Brush SecondaryText { get { return SecondaryTextColors.Active; } }
+        public static Brush TertiaryText { get { return TertiaryTextColors.Active; } }
+        public static Brush AccentTileBackground { get { return AccentTileBackgroundColors.Active; } }
+        public static Brush DestructiveHoverBackground { get { return DestructiveHoverBackgroundColors.Active; } }
+        public static Brush SuccessTintBackground { get { return SuccessTintBackgroundColors.Active; } }
+        public static Brush SuccessStatusText { get { return SuccessStatusTextColors.Active; } }
+        public static Brush WarningTintBackground { get { return WarningTintBackgroundColors.Active; } }
+        public static Brush WarningText { get { return WarningTextColors.Active; } }
+        public static Brush PrimaryButtonHover { get { return PrimaryButtonHoverColors.Active; } }
+
+        public static bool IsDarkMode { get; private set; }
+
+        public static void SetDarkMode(bool isDark)
+        {
+            IsDarkMode = isDark;
+        }
+
+        public static void ToggleDarkMode()
+        {
+            SetDarkMode(!IsDarkMode);
+        }
+
+        public static bool LoadThemePreference(string configDir)
+        {
+            if (string.IsNullOrWhiteSpace(configDir)) return false;
+            try
+            {
+                string path = System.IO.Path.Combine(configDir, "theme.txt");
+                return string.Equals(File.ReadAllText(path).Trim(), "dark", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (ArgumentException) { return false; }
+            catch (NotSupportedException) { return false; }
+            catch (System.Security.SecurityException) { return false; }
+        }
+
+        public static void SaveThemePreference(string configDir, bool isDark)
+        {
+            if (string.IsNullOrWhiteSpace(configDir)) return;
+            try
+            {
+                Directory.CreateDirectory(configDir);
+                File.WriteAllText(System.IO.Path.Combine(configDir, "theme.txt"), isDark ? "dark" : "light");
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (ArgumentException) { }
+            catch (NotSupportedException) { }
+            catch (System.Security.SecurityException) { }
+        }
 
         public static readonly FontFamily InterfaceFont = new FontFamily("Segoe UI");
         public static readonly FontFamily Monospace = new FontFamily("Consolas, Segoe UI");
@@ -44,7 +130,7 @@ namespace WebAgentManagerApp
 
         public static DropShadowEffect CreateCardShadow()
         {
-            return new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.08 };
+            return new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = IsDarkMode ? 0.28 : 0.08 };
         }
 
         public static Path CreateVectorIcon(string iconName, double size, Brush strokeOrFill)
@@ -52,6 +138,8 @@ namespace WebAgentManagerApp
             string data;
             switch (iconName)
             {
+                case "moon": data = "M13.8,10.2 A6,6 0 0 1 5.8,2.2 A6.3,6.3 0 1 0 13.8,10.2 Z"; break;
+                case "sun": data = "M11,8 A3,3 0 1 1 5,8 A3,3 0 1 1 11,8 M8,1 V2 M8,14 V15 M1,8 H2 M14,8 H15 M3,3 L4,4 M12,12 L13,13 M3,13 L4,12 M12,4 L13,3"; break;
                 case "building": data = "M3,16 V2 H13 V16 Z M7,16 V12 H9 V16 M6,5 H7 M9,5 H10 M6,8 H7 M9,8 H10"; break;
                 case "server": data = "M2,3 H14 V8 H2 Z M2,10 H14 V15 H2 Z M5,5.5 H6 M5,12.5 H6"; break;
                 case "layers": data = "M1,5 L8,1 15,5 8,9 Z M1,8 L8,12 15,8 M1,11 L8,15 15,11"; break;
@@ -116,7 +204,7 @@ namespace WebAgentManagerApp
                 Width = 38,
                 Height = 38,
                 CornerRadius = new CornerRadius(ControlRadius),
-                Background = BrushFromHex("#E8F2FF"),
+                Background = AccentTileBackground,
                 Margin = new Thickness(0, 0, 12, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = CreateVectorIcon(iconName, 20, BlueHover)
