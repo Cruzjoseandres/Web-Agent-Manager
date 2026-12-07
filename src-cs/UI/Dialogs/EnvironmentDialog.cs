@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 
 namespace WebAgentManagerApp
 {
@@ -40,38 +39,23 @@ namespace WebAgentManagerApp
             {
                 Title = isNew ? "Agregar Ambiente a " + client.Name : "Editar Ambiente de " + client.Name,
                 Width = 510,
-                Height = 650,
+                SizeToContent = SizeToContent.Height,
+                MaxHeight = SystemParameters.WorkArea.Height,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = owner,
                 ResizeMode = ResizeMode.NoResize,
-                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F8F9FA")),
-                FontFamily = new FontFamily("Segoe UI")
+                Background = AppleTheme.WindowBackground,
+                UseLayoutRounding = true,
+                FontFamily = AppleTheme.InterfaceFont
             };
 
-            StackPanel form = new StackPanel { Margin = new Thickness(24) };
+            StackPanel form = new StackPanel();
 
-            form.Children.Add(new TextBlock
-            {
-                Text = isNew ? "Nuevo Ambiente para " + client.Name : "Editar Ambiente de " + client.Name,
-                FontSize = 18,
-                FontWeight = FontWeights.Bold,
-                Margin = new Thickness(0, 0, 0, 14)
-            });
+            form.Children.Add(AppleTheme.CreateDialogHeading(isNew ? "Nuevo Ambiente para " + client.Name : "Editar Ambiente de " + client.Name, "server"));
 
-            form.Children.Add(new TextBlock
-            {
-                Text = "Nombre del Ambiente (ej. Producción, Desarrollo, QA):",
-                FontWeight = FontWeights.SemiBold,
-                FontSize = 12,
-                Margin = new Thickness(0, 0, 0, 4)
-            });
-            TextBox txtName = new TextBox
-            {
-                Text = item.Name ?? "Producción",
-                Padding = new Thickness(8, 6, 8, 6),
-                FontSize = 13,
-                Margin = new Thickness(0, 0, 0, 10)
-            };
+            form.Children.Add(AppleTheme.CreateFieldLabel("Nombre del Ambiente (ej. Producción, Desarrollo, QA):"));
+            TextBox txtName = WpfControlHelper.CreateStyledTextBox("Ej. Producción", item.Name ?? "Producción");
+            txtName.Margin = new Thickness(0, 0, 0, 10);
             form.Children.Add(txtName);
 
             // Campos separados: IP/Host del Servidor y Puerto Web (Servidor)
@@ -81,15 +65,19 @@ namespace WebAgentManagerApp
             srvGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star) });
 
             StackPanel hostCol = new StackPanel();
-            hostCol.Children.Add(new TextBlock { Text = "IP / Host del Servidor:", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 0, 0, 4) });
-            TextBox txtHost = new TextBox { Text = initialParts.Host ?? "", Padding = new Thickness(8, 6, 8, 6), FontSize = 13, ToolTip = "Dirección IP o host del servidor Protheus (ej. 192.168.0.10 o erp.empresa.com)" };
+            hostCol.Children.Add(AppleTheme.CreateFieldLabel("IP / Host del Servidor:"));
+            TextBox txtHost = WpfControlHelper.CreateStyledTextBox("192.168.0.10", initialParts.Host ?? "");
+            txtHost.ToolTip = "Dirección IP o host del servidor Protheus (ej. 192.168.0.10 o erp.empresa.com)";
+            txtHost.FontFamily = AppleTheme.Monospace;
             hostCol.Children.Add(txtHost);
             Grid.SetColumn(hostCol, 0);
             srvGrid.Children.Add(hostCol);
 
             StackPanel portCol = new StackPanel();
-            portCol.Children.Add(new TextBlock { Text = "Puerto Web:", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 0, 0, 4) });
-            TextBox txtWebPort = new TextBox { Text = initialParts.WebPort ?? "", Padding = new Thickness(8, 6, 8, 6), FontSize = 13, ToolTip = "Puerto del servicio WebApp / Broker (ej. 50200, 50101, 30008)" };
+            portCol.Children.Add(AppleTheme.CreateFieldLabel("Puerto Web:"));
+            TextBox txtWebPort = WpfControlHelper.CreateStyledTextBox("50200", initialParts.WebPort ?? "");
+            txtWebPort.ToolTip = "Puerto del servicio WebApp / Broker (ej. 50200, 50101, 30008)";
+            txtWebPort.FontFamily = AppleTheme.Monospace;
             portCol.Children.Add(txtWebPort);
             Grid.SetColumn(portCol, 2);
             srvGrid.Children.Add(portCol);
@@ -102,23 +90,23 @@ namespace WebAgentManagerApp
                 IsChecked = initialParts.IsHttps,
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#343A40")),
+                Foreground = AppleTheme.PrimaryText,
                 Margin = new Thickness(0, 0, 0, 6)
             };
             form.Children.Add(chkHttps);
 
             Border previewBox = new Border
             {
-                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E9ECEF")),
-                CornerRadius = new CornerRadius(6),
+                Background = AppleTheme.SurfaceSecondary,
+                CornerRadius = new CornerRadius(AppleTheme.ControlRadius),
                 Padding = new Thickness(10, 6, 10, 6),
                 Margin = new Thickness(0, 0, 0, 10)
             };
             TextBlock lblUrlPreview = new TextBlock
             {
-                FontSize = 11,
-                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0D6EFD")),
-                FontFamily = new FontFamily("Consolas, Segoe UI"),
+                FontSize = AppleTheme.Caption,
+                Foreground = AppleTheme.BlueHover,
+                FontFamily = AppleTheme.Monospace,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             previewBox.Child = lblUrlPreview;
@@ -130,19 +118,27 @@ namespace WebAgentManagerApp
             };
             updatePreview();
 
-            form.Children.Add(new TextBlock { Text = "Puerto(s) de WebAgent (se auto-calcula, o pon el del appserver.ini):", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 0, 0, 4) });
-            TextBox txtPorts = new TextBox { Text = item.AgentPort ?? "", Padding = new Thickness(8, 6, 8, 6), FontSize = 13, Margin = new Thickness(0, 0, 0, 6) };
+            form.Children.Add(AppleTheme.CreateFieldLabel("Puerto(s) de WebAgent (se auto-calcula, o pon el del appserver.ini):"));
+            TextBox txtPorts = WpfControlHelper.CreateStyledTextBox(null, item.AgentPort ?? "");
+            txtPorts.Margin = new Thickness(0, 0, 0, 6);
+            txtPorts.FontFamily = AppleTheme.Monospace;
             form.Children.Add(txtPorts);
 
             TextBlock lblPortTip = new TextBlock
             {
-                Text = "\u2139\uFE0F Protheus calcula el agente sumando 41 a los primeros 3 dígitos (ej: 50200 ➔ 50241, 50101 ➔ 50141). Si en appserver.ini definieron [WebAgent] Port=, puedes escribirlo manualmente aquí.",
-                FontSize = 11,
-                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6C757D")),
+                Text = "Protheus calcula el agente sumando 41 a los primeros 3 dígitos (ej: 50200 ➔ 50241, 50101 ➔ 50141). Si en appserver.ini definieron [WebAgent] Port=, puedes escribirlo manualmente aquí.",
+                FontSize = AppleTheme.Caption,
+                Foreground = AppleTheme.SecondaryText,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 10)
             };
-            form.Children.Add(lblPortTip);
+            var portTip = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
+            var infoIcon = AppleTheme.CreateVectorIcon("info", 14, AppleTheme.SecondaryText);
+            infoIcon.VerticalAlignment = VerticalAlignment.Top;
+            infoIcon.Margin = new Thickness(0, 2, 8, 0);
+            portTip.Children.Add(infoIcon);
+            portTip.Children.Add(lblPortTip);
+            form.Children.Add(portTip);
 
             bool autoCalculated = string.IsNullOrWhiteSpace(txtPorts.Text);
             txtWebPort.TextChanged += (s, e) => {
@@ -169,8 +165,9 @@ namespace WebAgentManagerApp
                 }
             };
 
-            form.Children.Add(new TextBlock { Text = "Versión de WebAgent requerida por este ambiente:", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 0, 0, 4) });
-            ComboBox cboVersions = new ComboBox { Padding = new Thickness(8, 6, 8, 6), FontSize = 13, Margin = new Thickness(0, 0, 0, 10), IsEditable = true };
+            form.Children.Add(AppleTheme.CreateFieldLabel("Versión de WebAgent requerida por este ambiente:"));
+            ComboBox cboVersions = WpfControlHelper.CreateStyledComboBox(true);
+            cboVersions.Margin = new Thickness(0, 0, 0, 14);
 
             var standardVersions = new string[] {
                 "web-agent-1.1.1-x64",
@@ -203,17 +200,18 @@ namespace WebAgentManagerApp
             }
             form.Children.Add(cboVersions);
 
-            form.Children.Add(new TextBlock { Text = "Descripción / Notas adicionales (opcional):", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 0, 0, 4) });
-            TextBox txtDesc = new TextBox { Text = item.Description ?? "", Padding = new Thickness(8, 6, 8, 6), FontSize = 13, Margin = new Thickness(0, 0, 0, 16) };
+            form.Children.Add(AppleTheme.CreateFieldLabel("Descripción / Notas adicionales (opcional):"));
+            TextBox txtDesc = WpfControlHelper.CreateStyledTextBox(null, item.Description ?? "");
+            txtDesc.Margin = new Thickness(0, 0, 0, 16);
             form.Children.Add(txtDesc);
 
             StackPanel btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
 
-            Button btnCancel = WpfControlHelper.CreateStyledButton("Cancelar", "#6C757D", false);
+            Button btnCancel = WpfControlHelper.CreateSecondaryButton("Cancelar");
             btnCancel.Click += (s, e) => dlg.Close();
             btnRow.Children.Add(btnCancel);
 
-            Button btnSave = WpfControlHelper.CreateStyledButton(isNew ? "Agregar Ambiente" : "Guardar Cambios", "#0D6EFD", true);
+            Button btnSave = WpfControlHelper.CreatePrimaryButton(isNew ? "Agregar Ambiente" : "Guardar Cambios", "check");
             btnSave.Margin = new Thickness(10, 0, 0, 0);
             btnSave.Click += (s, e) => {
                 if (string.IsNullOrWhiteSpace(txtName.Text))
@@ -254,9 +252,8 @@ namespace WebAgentManagerApp
             btnRow.Children.Add(btnSave);
 
             form.Children.Add(btnRow);
-            dlg.Content = form;
+            dlg.Content = AppleTheme.CreateDialogContent(form);
             dlg.ShowDialog();
         }
     }
 }
-
