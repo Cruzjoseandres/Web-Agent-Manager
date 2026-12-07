@@ -20,5 +20,6 @@ Thumbs.db
 # Engram memory
 .engram/
 
-# Paquetes de herramientas intermedias
+# Paquetes de herramientas intermedias y compilaciones de instalador
 tools/*.pkg
+dist/

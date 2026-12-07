@@ -44,6 +44,7 @@ namespace WebAgentManagerApp
         }
 
         private readonly List<EnvVisualBinding> envBindings = new List<EnvVisualBinding>();
+        private readonly HashSet<int> startingPorts = new HashSet<int>();
         private bool isUpdatingLiveStatus = false;
 
         // UI Controls
@@ -410,6 +411,14 @@ namespace WebAgentManagerApp
             Grid.SetColumn(txtToast, 0);
             footerGrid.Children.Add(txtToast);
 
+            StackPanel footerButtons = new StackPanel { Orientation = Orientation.Horizontal };
+
+            Button btnUninstall = CreateStyledButton("Desinstalar", "#6C757D", false);
+            btnUninstall.Margin = new Thickness(0, 0, 8, 0);
+            btnUninstall.ToolTip = "Desinstala WebAgent Manager y limpia accesos directos, protocolo URL y archivos creados.";
+            btnUninstall.Click += (s, e) => ConfirmAndUninstall();
+            footerButtons.Children.Add(btnUninstall);
+
             Button btnKillAll = CreateStyledButton("\u26A1 Detener Todos los Agentes", "#DC3545", false);
             btnKillAll.ToolTip = "Finaliza todos los procesos web-agent.exe que se estén ejecutando en Windows.";
             btnKillAll.Click += (s, e) => {
@@ -421,8 +430,10 @@ namespace WebAgentManagerApp
                     ShowToast("Todos los agentes en Windows fueron detenidos.");
                 }
             };
-            Grid.SetColumn(btnKillAll, 1);
-            footerGrid.Children.Add(btnKillAll);
+            footerButtons.Children.Add(btnKillAll);
+
+            Grid.SetColumn(footerButtons, 1);
+            footerGrid.Children.Add(footerButtons);
 
             footerBorder.Child = footerGrid;
             Grid.SetRow(footerBorder, 4);
@@ -443,35 +454,149 @@ namespace WebAgentManagerApp
             return detectedVersions.Count;
         }
 
-        private void ImportInstallerManual()
+        private bool isImportingInstaller = false;
+
+        private async void ImportInstallerManual()
         {
+            if (isImportingInstaller)
+            {
+                ShowToast("Ya hay una importación en curso...");
+                return;
+            }
+
             OpenFileDialog dlg = new OpenFileDialog();
             dlg.Title = "Seleccionar Instalador Oficial de WebAgent (.exe)";
             dlg.Filter = "Instaladores WebAgent (*.exe)|*.exe|Todos los archivos (*.*)|*.*";
-            if (dlg.ShowDialog() == true)
+            if (dlg.ShowDialog() != true) return;
+
+            string installerFile = dlg.FileName;
+            string folderName = "";
+            Match m = Regex.Match(Path.GetFileName(installerFile), @"web-agent-([0-9.]+)-windows-(x64|x86)", RegexOptions.IgnoreCase);
+            if (m.Success)
             {
-                string folderName = "";
-                Match m = Regex.Match(Path.GetFileName(dlg.FileName), @"web-agent-([0-9.]+)-windows-(x64|x86)", RegexOptions.IgnoreCase);
-                if (m.Success)
+                folderName = "web-agent-" + m.Groups[1].Value + "-" + m.Groups[2].Value.ToLower();
+            }
+            else
+            {
+                folderName = "web-agent-importado-" + DateTime.Now.ToString("yyyyMMdd");
+            }
+
+            isImportingInstaller = true;
+            Cursor = Cursors.Wait;
+            ShowToast("Importando instalador " + Path.GetFileName(installerFile) + "...");
+
+            try
+            {
+                var result = await System.Threading.Tasks.Task.Run(() =>
+                    InstallerExtractor.ExtractInstallerDetailed(toolsDir, versionsDir, installerFile, folderName, true));
+
+                SyncRegistryWithActiveClients();
+
+                if (!result.Success && result.MissingSevenZip)
                 {
-                    folderName = "web-agent-" + m.Groups[1].Value + "-" + m.Groups[2].Value.ToLower();
-                }
-                else
-                {
-                    folderName = "web-agent-importado-" + DateTime.Now.ToString("yyyyMMdd");
+                    string baseErr = !string.IsNullOrWhiteSpace(result.ErrorMessage)
+                        ? result.ErrorMessage
+                        : "No se encontró 7z.exe ni 7-Zip instalado.";
+                    var ask = MessageBox.Show(
+                        baseErr + "\n\n¿Deseas intentar instalar 7-Zip oficial ahora mediante Windows (winget) y reintentar la importación?",
+                        "Falta 7-Zip para extraer instalador",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question);
+
+                    if (ask == MessageBoxResult.Yes)
+                    {
+                        ShowToast("Instalando 7-Zip oficial via winget...");
+                        bool installed7z = await System.Threading.Tasks.Task.Run(() =>
+                        {
+                            try
+                            {
+                                using (var pw = Process.Start(new ProcessStartInfo
+                                {
+                                    FileName = "winget",
+                                    Arguments = "install -e --id 7zip.7zip --silent --accept-source-agreements --accept-package-agreements",
+                                    CreateNoWindow = false,
+                                    UseShellExecute = true
+                                }))
+                                {
+                                    if (pw == null) return false;
+                                    pw.WaitForExit(120000);
+                                    return !string.IsNullOrEmpty(PathHelper.Resolve7zExe(toolsDir));
+                                }
+                            }
+                            catch { return false; }
+                        });
+
+                        if (installed7z)
+                        {
+                            ShowToast("Reintentando extracción con 7-Zip...");
+                            result = await System.Threading.Tasks.Task.Run(() =>
+                                InstallerExtractor.ExtractInstallerDetailed(toolsDir, versionsDir, installerFile, folderName, true));
+                            SyncRegistryWithActiveClients();
+                        }
+                    }
                 }
 
-                bool ok = InstallerExtractor.ExtractInstaller(toolsDir, versionsDir, dlg.FileName, folderName);
-                if (ok)
+                if (result.Success)
                 {
                     ScanAllVersions();
                     RefreshUI();
-                    MessageBox.Show("La versión " + folderName + " fue importada exitosamente y ya está disponible en tu lista.", "Importación Exitosa", MessageBoxButton.OK, MessageBoxImage.Information);
+                    string importedName = !string.IsNullOrEmpty(result.ResolvedFolderName) ? result.ResolvedFolderName : folderName;
+                    string extraNote = result.UsedSilentFallback
+                        ? "\n(Se importó usando el instalador silencioso nativo porque no se encontró 7z.exe en la PC)."
+                        : "";
+                    ShowToast("Versión " + importedName + " importada.");
+                    MessageBox.Show("La versión " + importedName + " fue importada exitosamente y ya está disponible en tu lista." + extraNote, "Importación Exitosa", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
                 else
                 {
-                    MessageBox.Show("No se pudo extraer el instalador seleccionado. Asegúrate de que sea un archivo de instalación oficial de WebAgent.", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    string errMsg = !string.IsNullOrWhiteSpace(result.ErrorMessage)
+                        ? result.ErrorMessage
+                        : "No se pudo extraer el instalador seleccionado. Asegúrate de que sea un archivo de instalación oficial de WebAgent.";
+                    ShowToast("Error al importar instalador.");
+                    MessageBox.Show(errMsg, "Error al importar instalador", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
+            }
+            finally
+            {
+                Cursor = null;
+                isImportingInstaller = false;
+            }
+        }
+
+        private void ConfirmAndUninstall()
+        {
+            var confirm = MessageBox.Show(
+                "¿Deseas desinstalar WebAgent Manager de esta PC?\n\n" +
+                "Se detendrán los procesos web-agent.exe activos y se eliminarán los accesos directos, temporales y el registro del protocolo URL 'web-agent:'.",
+                "Desinstalar WebAgent Manager",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            var dataChoice = MessageBox.Show(
+                "¿Deseas eliminar también todos los archivos guardados (tu lista clientes.json y todas las versiones extraídas de WebAgent)?\n\n" +
+                "• Sí = Borrar todo por completo (%LOCALAPPDATA%\\Programs\\WebAgentManager).\n" +
+                "• No = Desinstalar la app y limpiar accesos directos/registro, pero conservar config\\ y versions\\.",
+                "Limpieza de archivos y configuraciones",
+                MessageBoxButton.YesNoCancel,
+                MessageBoxImage.Question);
+            if (dataChoice == MessageBoxResult.Cancel) return;
+
+            bool deleteAll = (dataChoice == MessageBoxResult.Yes);
+            try
+            {
+                if (statusTimer != null) statusTimer.Stop();
+                UninstallService.ExecuteCleanUninstall(deleteAll);
+                MessageBox.Show(
+                    "Desinstalación iniciada. La aplicación se cerrará y limpiará los archivos en unos segundos.",
+                    "Desinstalación completada",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                Application.Current.Shutdown();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("No se pudo completar la desinstalación:\n" + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -561,41 +686,116 @@ namespace WebAgentManagerApp
 
             BinaryPatcher.DisableAutoUpdate(targetExe);
 
-            int port = 0;
-            int.TryParse(env.AgentPort, out port);
-            if (port <= 0)
-            {
-                string pred = SmartRouter.PredictWebAgentPort(env.ServerIp);
-                int.TryParse(pred, out port);
-            }
+            int port = SmartRouter.ResolvePrimaryAgentPort(env);
             if (port <= 0) port = 21021;
 
-            // 1. Limpiar cualquier WebAgent rogue (ej: el que inicia por defecto en el puerto 21021 o desde Programs\web-agent)
-            var allRunningPorts = PortProcessHelper.GetWebAgentPorts();
-            foreach (var rogue in allRunningPorts)
+            if (!startingPorts.Add(port))
             {
-                if (rogue.Port == 21021 || (!string.IsNullOrEmpty(rogue.ExecutablePath) && rogue.ExecutablePath.IndexOf("Programs\\web-agent\\", StringComparison.OrdinalIgnoreCase) >= 0))
-                {
-                    PortProcessHelper.KillProcessByIdSafe(rogue.Pid);
-                }
+                ShowToast("El puerto " + port + " ya se está iniciando...");
+                return;
             }
 
-            // 2. Si ya hay un proceso en este puerto específico
-            allRunningPorts = PortProcessHelper.GetWebAgentPorts();
-            var existing = allRunningPorts.FirstOrDefault(p => p.Port == port);
-            if (existing != null)
+            try
             {
-                if (string.Equals(existing.ExecutablePath, targetExe, StringComparison.OrdinalIgnoreCase))
+                var prepResult = await System.Threading.Tasks.Task.Run(() =>
+                {
+                    // 1. Limpiar cualquier WebAgent rogue (ej: el que inicia por defecto en el puerto 21021 o desde Programs\web-agent)
+                    var allRunningPorts = PortProcessHelper.GetWebAgentPorts();
+                    foreach (var rogue in allRunningPorts)
+                    {
+                        if (rogue.Port == 21021 || (!string.IsNullOrEmpty(rogue.ExecutablePath) && rogue.ExecutablePath.IndexOf("Programs\\web-agent\\", StringComparison.OrdinalIgnoreCase) >= 0))
+                        {
+                            PortProcessHelper.TryKillProcessByIdSafe(rogue.Pid);
+                        }
+                    }
+
+                    // 2. Revisar si ya hay algún proceso (web-agent u otra aplicación) escuchando en este puerto
+                    var listeners = PortProcessHelper.GetListeningProcessesOnPort(port);
+                    bool killedSamePort = false;
+                    foreach (var listener in listeners)
+                    {
+                        if (listener.IsWebAgent)
+                        {
+                            if (!string.IsNullOrEmpty(listener.ExecutablePath) &&
+                                string.Equals(listener.ExecutablePath, targetExe, StringComparison.OrdinalIgnoreCase))
+                            {
+                                return new { Status = "ALREADY_RUNNING", BlockingProcess = listener, SocketError = 0 };
+                            }
+                            if (PortProcessHelper.TryKillProcessByIdSafe(listener.Pid))
+                            {
+                                killedSamePort = true;
+                            }
+                        }
+                    }
+
+                    if (killedSamePort)
+                    {
+                        PortProcessHelper.WaitForPortFree(port, 2000);
+                    }
+
+                    var remaining = PortProcessHelper.GetListeningProcessesOnPort(port);
+                    if (remaining.Count > 0)
+                    {
+                        return new { Status = "PORT_BLOCKED", BlockingProcess = remaining[0], SocketError = 0 };
+                    }
+
+                    int bindErr;
+                    if (!PortProcessHelper.CanBindLocalPort(port, out bindErr))
+                    {
+                        return new { Status = "PORT_RESERVED_OS", BlockingProcess = (PortProcessHelper.ListeningPortInfo)null, SocketError = bindErr };
+                    }
+
+                    return new { Status = "READY", BlockingProcess = (PortProcessHelper.ListeningPortInfo)null, SocketError = 0 };
+                });
+
+                if (prepResult.Status == "ALREADY_RUNNING")
                 {
                     ShowToast("El agente ya está en ejecución en el puerto " + port + ".");
                     await UpdateAllLiveStatusesAsync();
                     return;
                 }
-                PortProcessHelper.KillProcessByIdSafe(existing.Pid);
-            }
 
-            try
-            {
+                if (prepResult.Status == "PORT_RESERVED_OS")
+                {
+                    string extra = prepResult.SocketError == 10013
+                        ? "Windows (WinNAT / WSL / Hyper-V) tiene este puerto dentro de un rango excluido (Error 10013 - Acceso denegado al socket)."
+                        : "Windows no permitió abrir el puerto local " + port + " (SocketError " + prepResult.SocketError + ").";
+                    MessageBox.Show(
+                        extra + "\n\nPor eso WebAgent fallaba con la ventana negra 'Could not start!'.\n\n" +
+                        "Cómo resolverlo:\n" +
+                        "1. Cambia el puerto del agente en este ambiente a uno libre (y también en el .ini del AppServer), o\n" +
+                        "2. Ejecuta PowerShell como Administrador: net stop winnat && net start winnat (o reinicia Windows) para liberar el rango reservado.\n\n" +
+                        "Puedes revisar los rangos bloqueados con: netsh int ipv4 show excludedportrange protocol=tcp",
+                        "Puerto " + port + " reservado por Windows",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                    await UpdateAllLiveStatusesAsync();
+                    return;
+                }
+
+                if (prepResult.Status == "PORT_BLOCKED" && prepResult.BlockingProcess != null)
+                {
+                    var blk = prepResult.BlockingProcess;
+                    string detail = blk.IsWebAgent
+                        ? "Ya hay otro proceso web-agent.exe (PID " + blk.Pid + ") ocupando el puerto " + port + " y no se pudo cerrar automáticamente (probablemente se ejecuta como Administrador o en otra sesión)."
+                        : "El puerto " + port + " ya está ocupado por el proceso '" + blk.ProcessName + "' (PID " + blk.Pid + ").";
+                    MessageBox.Show(
+                        detail + "\n\nCiérralo desde el Administrador de tareas o cambia el puerto del agente en este ambiente para evitar el error 'Could not initialize!'.",
+                        "Puerto " + port + " ocupado",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                    await UpdateAllLiveStatusesAsync();
+                    return;
+                }
+
+                if (SmartRouter.IsPortLaunchLocked(port, targetExe))
+                {
+                    ShowToast("WebAgent ya se inició hace un instante en el puerto " + port + ".");
+                    return;
+                }
+
+                SmartRouter.WritePortLaunchLock(port, targetExe);
+
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = targetExe,
@@ -609,6 +809,10 @@ namespace WebAgentManagerApp
             {
                 MessageBox.Show("Error al iniciar WebAgent: " + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+            finally
+            {
+                startingPorts.Remove(port);
+            }
 
             await System.Threading.Tasks.Task.Delay(500);
             await UpdateAllLiveStatusesAsync();
@@ -616,13 +820,7 @@ namespace WebAgentManagerApp
 
         public async void StopEnvironment(EnvironmentItem env)
         {
-            int port = 0;
-            int.TryParse(env.AgentPort, out port);
-            if (port <= 0)
-            {
-                string pred = SmartRouter.PredictWebAgentPort(env.ServerIp);
-                int.TryParse(pred, out port);
-            }
+            int port = SmartRouter.ResolvePrimaryAgentPort(env);
 
             if (port > 0)
             {
@@ -630,8 +828,11 @@ namespace WebAgentManagerApp
                 var existing = ports.FirstOrDefault(p => p.Port == port);
                 if (existing != null)
                 {
-                    PortProcessHelper.KillProcessByIdSafe(existing.Pid);
-                    ShowToast("WebAgent en puerto " + port + " detenido.");
+                    bool killed = PortProcessHelper.TryKillProcessByIdSafe(existing.Pid);
+                    if (killed)
+                        ShowToast("WebAgent en puerto " + port + " detenido.");
+                    else
+                        MessageBox.Show("No se pudo detener WebAgent en puerto " + port + " (PID " + existing.Pid + "). Si se ejecuta como Administrador, ciérralo desde el Administrador de tareas.", "Permisos insuficientes", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
             }
             await System.Threading.Tasks.Task.Delay(300);

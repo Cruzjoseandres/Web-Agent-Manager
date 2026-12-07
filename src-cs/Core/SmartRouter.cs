@@ -149,11 +149,12 @@ namespace WebAgentManagerApp
                 BinaryPatcher.DisableAutoUpdate(targetExe);
 
                 // Limpiar agentes genéricos en 21021 o desde Programs\web-agent que puedan interferir
+                bool killedAny = false;
                 foreach (var p in portOwners)
                 {
                     if (p.Port == 21021 || (!string.IsNullOrEmpty(p.ExecutablePath) && p.ExecutablePath.IndexOf("Programs\\web-agent\\", StringComparison.OrdinalIgnoreCase) >= 0))
                     {
-                        PortProcessHelper.KillProcessByIdSafe(p.Pid);
+                        if (PortProcessHelper.TryKillProcessByIdSafe(p.Pid)) killedAny = true;
                     }
                 }
 
@@ -165,27 +166,46 @@ namespace WebAgentManagerApp
                     }
                     else
                     {
-                        PortProcessHelper.KillProcessByIdSafe(existingOnPort.Pid);
+                        if (PortProcessHelper.TryKillProcessByIdSafe(existingOnPort.Pid)) killedAny = true;
                     }
                 }
 
-                string lockFile = Path.Combine(Path.GetTempPath(), "wam_port_" + requestedPort + ".lock");
-                if (File.Exists(lockFile))
+                // Verificar si algún otro proceso (ej. web-agent como Administrador u otro programa) sigue ocupando el puerto
+                var listeners = PortProcessHelper.GetListeningProcessesOnPort(requestedPort);
+                foreach (var listener in listeners)
                 {
-                    try
+                    if (listener.IsWebAgent)
                     {
-                        string lockContent = File.ReadAllText(lockFile);
-                        DateTime lastTime = File.GetLastWriteTimeUtc(lockFile);
-                        if (string.Equals(lockContent.Trim(), targetExe, StringComparison.OrdinalIgnoreCase) &&
-                            (DateTime.UtcNow - lastTime).TotalSeconds < 4.0 &&
-                            Process.GetProcessesByName("web-agent").Length > 0)
+                        if (!string.IsNullOrEmpty(listener.ExecutablePath) &&
+                            string.Equals(listener.ExecutablePath, targetExe, StringComparison.OrdinalIgnoreCase))
                         {
                             return;
                         }
+                        if (PortProcessHelper.TryKillProcessByIdSafe(listener.Pid)) killedAny = true;
                     }
-                    catch { }
                 }
-                try { File.WriteAllText(lockFile, targetExe); } catch { }
+
+                if (killedAny)
+                {
+                    PortProcessHelper.WaitForPortFree(requestedPort, 1500);
+                }
+
+                if (PortProcessHelper.IsPortListening(requestedPort))
+                {
+                    return; // El puerto sigue ocupado y no se pudo liberar: evitar lanzar web-agent para no disparar consola de error
+                }
+
+                int bindErr;
+                if (!PortProcessHelper.CanBindLocalPort(requestedPort, out bindErr))
+                {
+                    return; // Puerto reservado/excluido por Windows (ej. WinNAT/WSL error 10013): evitar consola 'Could not start!'
+                }
+
+                if (IsPortLaunchLocked(requestedPort, targetExe))
+                {
+                    return;
+                }
+                WritePortLaunchLock(requestedPort, targetExe);
 
                 Process.Start(new ProcessStartInfo
                 {
@@ -196,6 +216,63 @@ namespace WebAgentManagerApp
                 });
             }
             catch { }
+        }
+
+        public static bool IsPortLaunchLocked(int port, string targetExe, int cooldownSeconds = 4)
+        {
+            string lockFile = Path.Combine(Path.GetTempPath(), "wam_port_" + port + ".lock");
+            if (!File.Exists(lockFile)) return false;
+
+            try
+            {
+                string lockContent = File.ReadAllText(lockFile);
+                DateTime lastTime = File.GetLastWriteTimeUtc(lockFile);
+                if (string.Equals(lockContent.Trim(), targetExe, StringComparison.OrdinalIgnoreCase) &&
+                    (DateTime.UtcNow - lastTime).TotalSeconds < cooldownSeconds &&
+                    Process.GetProcessesByName("web-agent").Length > 0)
+                {
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static void WritePortLaunchLock(int port, string targetExe)
+        {
+            try
+            {
+                string lockFile = Path.Combine(Path.GetTempPath(), "wam_port_" + port + ".lock");
+                File.WriteAllText(lockFile, targetExe ?? "");
+            }
+            catch { }
+        }
+
+        public static int ResolvePrimaryAgentPort(EnvironmentItem env)
+        {
+            if (env == null) return 0;
+
+            if (!string.IsNullOrWhiteSpace(env.AgentPort))
+            {
+                string[] parts = env.AgentPort.Split(new char[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (string part in parts)
+                {
+                    int parsed;
+                    if (int.TryParse(part.Trim(), out parsed) && parsed > 0 && parsed <= 65535)
+                    {
+                        return parsed;
+                    }
+                }
+            }
+
+            string pred = PredictWebAgentPort(env.ServerIp);
+            int predictedPort;
+            if (!string.IsNullOrEmpty(pred) && int.TryParse(pred, out predictedPort) && predictedPort > 0 && predictedPort <= 65535)
+            {
+                return predictedPort;
+            }
+
+            return 0;
         }
 
         public static string ExtractPort(string serverIp)

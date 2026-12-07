@@ -40,6 +40,15 @@ namespace WebAgentManagerApp
             }
             catch { }
         }
+
+        public static void RemoveRegistryProtocol()
+        {
+            try
+            {
+                Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\web-agent", false);
+            }
+            catch { }
+        }
     }
 }
 

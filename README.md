@@ -19,11 +19,13 @@ Aplicación gráfica nativa para administrar y cambiar versiones de **TOTVS WebA
 
 ## 🛠️ Instalación y Uso
 
-### Opción A (Uso Directo)
-Ejecuta directamente `WebAgentManager.exe`. La aplicación es portable e incluye todas sus dependencias.
+### Opción A (Instalador Único Recomendado)
+Ejecuta uno de los instaladores generados en `dist\`:
+- **`WebAgentManager-Setup.exe`** (`2.6 MB`): instala la aplicación + herramientas `7z` + configuración base en `%LOCALAPPDATA%\Programs\WebAgentManager` y crea acceso directo y desinstalador nativo de Windows.
+- **`WebAgentManager-Full-Setup.exe`**: incluye además todas las versiones de WebAgent pre-empaquetadas en `versions\`.
 
-### Opción B (Crear acceso directo en el Escritorio)
-Ejecuta `Instalar.bat` para instalar la aplicación en `%LOCALAPPDATA%\Programs\WebAgentManager` y generar un acceso directo universal en tu Escritorio.
+### Opción B (Ejecución Directa)
+Ejecuta `WebAgentManager.exe`. Si deseas desinstalarlo por completo más adelante, usa el botón **Desinstalar** dentro de la app, Windows (*Agregar o quitar programas*), o `Desinstalar.bat`.
 
 ---
 
@@ -33,6 +35,13 @@ El proyecto está desarrollado en C# WPF usando exclusivamente el compilador de 
 
 ```powershell
 .\build.ps1
+```
+
+Para compilar la app, ejecutar pruebas e **empaquetar el instalador único** con Inno Setup 6:
+
+```powershell
+.\build-installer.ps1
+.\build-installer.ps1 -IncludeVersions
 ```
 
 Para ejecutar las pruebas unitarias automatizadas:

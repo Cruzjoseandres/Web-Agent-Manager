@@ -73,6 +73,20 @@ namespace WebAgentManagerApp
             {
                 if (!string.IsNullOrEmpty(path) && File.Exists(path)) return path;
             }
+
+            try
+            {
+                string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+                foreach (string dir in pathEnv.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string cleanDir = dir.Trim().Trim('"');
+                    if (string.IsNullOrEmpty(cleanDir)) continue;
+                    string candidate = Path.Combine(cleanDir, "7z.exe");
+                    if (File.Exists(candidate)) return candidate;
+                }
+            }
+            catch { }
+
             return null;
         }
 

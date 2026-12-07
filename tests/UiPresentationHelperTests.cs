@@ -20,10 +20,16 @@ namespace WebAgentManagerApp.Tests
             Run("Expande ambientes mientras existe una busqueda", TestSearchTemporarilyExpandsClients);
             Run("Parsea direccion de servidor separando host, puerto y esquema", TestParseServerAddress);
             Run("Concatena direccion web con https o http y sufijo webapp", TestBuildServerAddress);
+            Run("Parsea lineas LISTENING de netstat IPv4 e IPv6", TestParseNetstatListeningLine);
+            Run("Resuelve el puerto primario del agente evitando caidas a 21021", TestResolvePrimaryAgentPort);
+            Run("Detecta arquitectura PE y resuelve nombre limpio de version", TestDetectPeArchitectureAndFolderResolution);
+            Run("Ignora SYN_SENT y solo activa agentes en estado LISTENING", TestParseWebAgentPortsIgnoresSynSent);
+            Run("Detecta puertos locales libres u ocupados mediante Socket.Bind", TestCanBindLocalPort);
+            Run("Genera argumentos silenciosos con /currentuser y comandos seguros de desinstalacion", TestSilentArgsAndUninstallCleanup);
 
             if (failures == 0)
             {
-                Console.WriteLine("OK: 11 pruebas superadas.");
+                Console.WriteLine("OK: 17 pruebas superadas.");
                 return 0;
             }
 
@@ -125,6 +131,121 @@ namespace WebAgentManagerApp.Tests
             AssertEqual("http://10.12.35.82:30008/webapp/", UiPresentationHelper.BuildServerAddress(false, "10.12.35.82", "30008"));
             AssertEqual("https://192.168.0.10:50200/webapp/", UiPresentationHelper.BuildServerAddress(true, "http://192.168.0.10", "50200"));
             AssertEqual("http://erp.empresa.com:8080/webapp/", UiPresentationHelper.BuildServerAddress(false, "erp.empresa.com/", "8080"));
+        }
+
+        private static void TestParseNetstatListeningLine()
+        {
+            int port;
+            int pid;
+            AssertEqual(true, PortProcessHelper.ParseNetstatListeningLine("  TCP    0.0.0.0:43141          0.0.0.0:0              LISTENING       1234", out port, out pid));
+            AssertEqual(43141, port);
+            AssertEqual(1234, pid);
+
+            AssertEqual(true, PortProcessHelper.ParseNetstatListeningLine("  TCP    [::1]:47141            [::]:0                 LISTENING       5678", out port, out pid));
+            AssertEqual(47141, port);
+            AssertEqual(5678, pid);
+
+            AssertEqual(false, PortProcessHelper.ParseNetstatListeningLine("  TCP    127.0.0.1:43141        127.0.0.1:51234        ESTABLISHED     1234", out port, out pid));
+        }
+
+        private static void TestResolvePrimaryAgentPort()
+        {
+            AssertEqual(43141, SmartRouter.ResolvePrimaryAgentPort(new EnvironmentItem { AgentPort = "43141, 47141", ServerIp = "192.168.0.10:50200" }));
+            AssertEqual(50241, SmartRouter.ResolvePrimaryAgentPort(new EnvironmentItem { AgentPort = "", ServerIp = "http://192.168.0.10:50200" }));
+            AssertEqual(0, SmartRouter.ResolvePrimaryAgentPort(new EnvironmentItem { AgentPort = "", ServerIp = "http://erp.local/webapp" }));
+        }
+
+        private static void TestDetectPeArchitectureAndFolderResolution()
+        {
+            string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "wam_test_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                System.IO.Directory.CreateDirectory(tempDir);
+                string exePath = System.IO.Path.Combine(tempDir, "web-agent.exe");
+                byte[] pe64 = new byte[0x90];
+                pe64[0] = (byte)'M';
+                pe64[1] = (byte)'Z';
+                pe64[0x3C] = 0x80;
+                pe64[0x80] = (byte)'P';
+                pe64[0x81] = (byte)'E';
+                pe64[0x84] = 0x64;
+                pe64[0x85] = 0x86; // 0x8664 (x64)
+                System.IO.File.WriteAllBytes(exePath, pe64);
+                System.IO.File.WriteAllText(System.IO.Path.Combine(tempDir, "package.json"), "{\"name\":\"web-agent\",\"version\":\"1.1.0\"}");
+
+                AssertEqual("x64", InstallerExtractor.DetectPeArchitecture(exePath));
+                AssertEqual("web-agent-1.1.0-x64", InstallerExtractor.ResolveTargetFolderName("web-agent-importado-20261112", tempDir, ""));
+
+                pe64[0x84] = 0x4C;
+                pe64[0x85] = 0x01; // 0x014C (x86)
+                System.IO.File.WriteAllBytes(exePath, pe64);
+                AssertEqual("x86", InstallerExtractor.DetectPeArchitecture(exePath));
+                AssertEqual("web-agent-1.1.0-x86", InstallerExtractor.ResolveTargetFolderName("web-agent-1.1.0-x64", tempDir, ""));
+            }
+            finally
+            {
+                try { if (System.IO.Directory.Exists(tempDir)) System.IO.Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        private static void TestParseWebAgentPortsIgnoresSynSent()
+        {
+            var procs = new Dictionary<int, string>
+            {
+                { 6664, @"C:\WebAgent\web-agent.exe" }
+            };
+
+            string synSentOnly = "  TCP    127.0.0.1:9622         127.0.0.1:50241        SYN_SENT        6664\r\n";
+            var r1 = PortProcessHelper.ParseWebAgentPortsOutput(synSentOnly, procs);
+            AssertEqual(0, r1.Count);
+
+            string listeningOnly = "  TCP    127.0.0.1:50241        0.0.0.0:0              LISTENING       6664\r\n";
+            var r2 = PortProcessHelper.ParseWebAgentPortsOutput(listeningOnly, procs);
+            AssertEqual(1, r2.Count);
+            AssertEqual(50241, r2[0].Port);
+            AssertEqual(false, r2[0].HasEstablishedConnection);
+
+            string listeningAndEstablished =
+                "  TCP    127.0.0.1:50241        0.0.0.0:0              LISTENING       6664\r\n" +
+                "  TCP    127.0.0.1:50241        127.0.0.1:55100        ESTABLISHED     6664\r\n";
+            var r3 = PortProcessHelper.ParseWebAgentPortsOutput(listeningAndEstablished, procs);
+            AssertEqual(1, r3.Count);
+            AssertEqual(true, r3[0].HasEstablishedConnection);
+        }
+
+        private static void TestCanBindLocalPort()
+        {
+            using (var sock = new System.Net.Sockets.Socket(
+                System.Net.Sockets.AddressFamily.InterNetwork,
+                System.Net.Sockets.SocketType.Stream,
+                System.Net.Sockets.ProtocolType.Tcp))
+            {
+                sock.ExclusiveAddressUse = true;
+                sock.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0));
+                int busyPort = ((System.Net.IPEndPoint)sock.LocalEndPoint).Port;
+
+                int err;
+                AssertEqual(false, PortProcessHelper.CanBindLocalPort(busyPort, out err));
+                AssertEqual(true, err != 0);
+                sock.Close();
+
+                AssertEqual(true, PortProcessHelper.CanBindLocalPort(busyPort, out err));
+                AssertEqual(0, err);
+            }
+        }
+
+        private static void TestSilentArgsAndUninstallCleanup()
+        {
+            AssertEqual("/S /currentuser", InstallerExtractor.BuildSilentInstallArgs());
+            AssertEqual(true, UninstallService.GetShortcutCandidates().Count >= 1);
+
+            string fakeDataRoot = @"C:\Users\Demo\AppData\Local\Programs\WebAgentManager";
+            string cmdFull = UninstallService.BuildDelayedFolderCleanupCommand(fakeDataRoot, fakeDataRoot + @"\WebAgentManager.exe", true, 3);
+            AssertEqual(true, cmdFull.Contains("rmdir /s /q \"" + fakeDataRoot + "\""));
+
+            string cmdPartial = UninstallService.BuildDelayedFolderCleanupCommand(fakeDataRoot, @"C:\Users\Demo\Downloads\WebAgentManager.exe", false, 2);
+            AssertEqual(false, cmdPartial.Contains("rmdir /s /q"));
+            AssertEqual(true, cmdPartial.Contains("WebAgentManager.exe"));
         }
 
         private static ClientItem CreateClient()
