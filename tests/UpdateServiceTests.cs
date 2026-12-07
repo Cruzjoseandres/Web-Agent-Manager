@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Net;
 
 namespace WebAgentManagerApp.Tests
 {
@@ -7,6 +9,9 @@ namespace WebAgentManagerApp.Tests
         private const string DownloadUrl =
             "https://github.com/Cruzjoseandres/Web-Agent-Manager/releases/download/v1.2.3/WebAgentManager-Setup.exe";
         private const string InstallerName = "WebAgentManager-Setup.exe";
+        private const string WorkerLatestUrl = "https://webagent-manager.764409.workers.dev/api/latest";
+        private const string WorkerDownloadUrl = "https://webagent-manager.764409.workers.dev/download/setup";
+        private const string GitHubLatestUrl = "https://api.github.com/repos/Cruzjoseandres/Web-Agent-Manager/releases/latest";
 
         internal static void RunAll(Action<string, Action> run)
         {
@@ -16,6 +21,10 @@ namespace WebAgentManagerApp.Tests
             run("TestMissingInstaller", TestMissingInstaller);
             run("TestMalformedRelease", TestMalformedRelease);
             run("TestSilentArguments", TestSilentArguments);
+            run("TestWorkerRelease", TestWorkerRelease);
+            run("TestUpdateFallback", TestUpdateFallback);
+            run("TestBothUpdateEndpointsFail", TestBothUpdateEndpointsFail);
+            run("TestUpdateErrorMessages", TestUpdateErrorMessages);
         }
 
         private static void TestVersionComparison()
@@ -107,6 +116,82 @@ namespace WebAgentManagerApp.Tests
         private static void TestSilentArguments()
         {
             AssertEqual("/SILENT /CLOSEAPPLICATIONS", UpdateService.BuildSilentInstallerArguments());
+        }
+
+        private static void TestWorkerRelease()
+        {
+            var urls = new List<string>();
+            UpdateReleaseInfo release = UpdateService.CheckForUpdatesWithFallback(url =>
+            {
+                urls.Add(url);
+                return ReleaseJson("v1.2.3", Asset(InstallerName, WorkerDownloadUrl));
+            }, new Version(1, 0));
+
+            AssertEqual(WorkerLatestUrl, string.Join(",", urls));
+            AssertEqual("v1.2.3", release.TagName);
+            AssertEqual(true, release.IsUpdateAvailable);
+            AssertEqual(InstallerName, release.AssetName);
+            AssertEqual(WorkerDownloadUrl, release.DownloadUrl);
+            AssertEqual("Release notes", release.ReleaseNotes);
+            AssertEqual<string>(null, release.ErrorMessage);
+        }
+
+        private static void TestUpdateFallback()
+        {
+            foreach (Func<string> failPrimary in new Func<string>[]
+            {
+                () => { throw new WebException("Timeout", WebExceptionStatus.Timeout); },
+                () => { throw new WebException("HTTP 403", WebExceptionStatus.ProtocolError); },
+                () => "{"
+            })
+            {
+                var urls = new List<string>();
+                UpdateReleaseInfo release = UpdateService.CheckForUpdatesWithFallback(url =>
+                {
+                    urls.Add(url);
+                    return url == WorkerLatestUrl ? failPrimary() : ReleaseJson("v1.2.3", Asset(InstallerName, DownloadUrl));
+                }, new Version(1, 0));
+
+                AssertEqual(WorkerLatestUrl + "," + GitHubLatestUrl, string.Join(",", urls));
+                AssertEqual(true, release.IsUpdateAvailable);
+                AssertEqual(DownloadUrl, release.DownloadUrl);
+                AssertEqual<string>(null, release.ErrorMessage);
+            }
+        }
+
+        private static void TestBothUpdateEndpointsFail()
+        {
+            var current = new Version(1, 0);
+            var urls = new List<string>();
+            UpdateReleaseInfo release = UpdateService.CheckForUpdatesWithFallback(url =>
+            {
+                urls.Add(url);
+                if (url == WorkerLatestUrl)
+                    return "{";
+                throw new WebException("Timeout", WebExceptionStatus.Timeout);
+            }, current);
+
+            AssertEqual(WorkerLatestUrl + "," + GitHubLatestUrl, string.Join(",", urls));
+            AssertEqual(current, release.CurrentVersion);
+            AssertEqual(false, release.IsUpdateAvailable);
+            AssertEqual(true, release.ErrorMessage.Contains("respuesta de versión inválida"));
+            AssertEqual(true, release.ErrorMessage.Contains("Sin conexión"));
+        }
+
+        private static void TestUpdateErrorMessages()
+        {
+            AssertEqual("Límite de consultas excedido o acceso bloqueado (HTTP 403).",
+                UpdateService.FormatUpdateError(HttpStatusCode.Forbidden));
+            AssertEqual("El proxy de red requiere autenticación (HTTP 407).",
+                UpdateService.FormatUpdateError(HttpStatusCode.ProxyAuthenticationRequired));
+            AssertEqual("No hay una versión publicada disponible (HTTP 404).",
+                UpdateService.FormatUpdateError(HttpStatusCode.NotFound));
+            AssertEqual("El servidor devolvió un error (HTTP 500).",
+                UpdateService.FormatUpdateError(HttpStatusCode.InternalServerError));
+            AssertEqual("Error de certificado SSL/TLS (posible firewall o antivirus).",
+                UpdateService.FormatUpdateError(new WebException("TLS", WebExceptionStatus.TrustFailure)));
+            AssertEqual("Sin conexión con el servidor de actualizaciones.",
+                UpdateService.FormatUpdateError(new WebException("Timeout", WebExceptionStatus.Timeout)));
         }
 
         private static string ReleaseJson(string tag, params string[] assets)

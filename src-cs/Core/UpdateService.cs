@@ -31,7 +31,9 @@ namespace WebAgentManagerApp
 
     public static class UpdateService
     {
-        private const string LatestReleaseUrl =
+        private const string PrimaryLatestReleaseUrl =
+            "https://webagent-manager.764409.workers.dev/api/latest";
+        private const string FallbackLatestReleaseUrl =
             "https://api.github.com/repos/Cruzjoseandres/Web-Agent-Manager/releases/latest";
         private const string InstallerName = "WebAgentManager-Setup.exe";
         private static readonly Regex VersionPattern = new Regex(
@@ -134,7 +136,7 @@ namespace WebAgentManagerApp
 
             if (release == null)
             {
-                result.ErrorMessage = "GitHub devolvio una respuesta de release invalida.";
+                result.ErrorMessage = "El servidor devolvió una respuesta de versión inválida.";
                 return result;
             }
 
@@ -144,7 +146,7 @@ namespace WebAgentManagerApp
             Version latestVersion;
             if (!TryParseSemanticVersion(result.TagName, out latestVersion))
             {
-                result.ErrorMessage = "La release de GitHub tiene una version invalida.";
+                result.ErrorMessage = "El servidor devolvió un número de versión inválido.";
                 return result;
             }
 
@@ -204,20 +206,97 @@ namespace WebAgentManagerApp
         public static Task<UpdateReleaseInfo> CheckForUpdatesAsync(Version currentVersion = null)
         {
             Version version = currentVersion ?? Assembly.GetExecutingAssembly().GetName().Version;
-            return Task.Run(() =>
+            return Task.Run(() => CheckForUpdatesWithFallback(FetchLatestRelease, version));
+        }
+
+        public static UpdateReleaseInfo CheckForUpdatesWithFallback(Func<string, string> fetcher, Version currentVersion)
+        {
+            if (fetcher == null)
+                throw new ArgumentNullException("fetcher");
+
+            var primary = CheckReleaseEndpoint(fetcher, PrimaryLatestReleaseUrl, currentVersion);
+            if (string.IsNullOrEmpty(primary.ErrorMessage))
+                return primary;
+
+            var fallback = CheckReleaseEndpoint(fetcher, FallbackLatestReleaseUrl, currentVersion);
+            if (string.IsNullOrEmpty(fallback.ErrorMessage))
+                return fallback;
+
+            return new UpdateReleaseInfo
             {
-                try
+                CurrentVersion = currentVersion,
+                ErrorMessage = primary.ErrorMessage == fallback.ErrorMessage ? primary.ErrorMessage
+                    : "Cloudflare: " + primary.ErrorMessage + " GitHub: " + fallback.ErrorMessage
+            };
+        }
+
+        private static UpdateReleaseInfo CheckReleaseEndpoint(Func<string, string> fetcher, string url, Version currentVersion)
+        {
+            try
+            {
+                return ParseLatestReleaseJson(fetcher(url), currentVersion);
+            }
+            catch (Exception ex)
+            {
+                return new UpdateReleaseInfo { CurrentVersion = currentVersion, ErrorMessage = FormatAndCloseUpdateError(ex) };
+            }
+        }
+
+        private static string FetchLatestRelease(string url)
+        {
+            string accept = url == FallbackLatestReleaseUrl ? "application/vnd.github+json" : "application/json";
+            using (var response = OpenHttpsResponse(new Uri(url), accept))
+            using (var stream = response.GetResponseStream())
+            using (var reader = new StreamReader(stream))
+                return reader.ReadToEnd();
+        }
+
+        public static string FormatUpdateError(Exception ex)
+        {
+            var webError = ex as WebException;
+            if (webError != null)
+            {
+                var response = webError.Response as HttpWebResponse;
+                if (response != null)
+                    return FormatUpdateError(response.StatusCode);
+
+                switch (webError.Status)
                 {
-                    using (var response = OpenHttpsResponse(new Uri(LatestReleaseUrl), "application/vnd.github+json"))
-                    using (var stream = response.GetResponseStream())
-                    using (var reader = new StreamReader(stream))
-                        return ParseLatestReleaseJson(reader.ReadToEnd(), version);
+                    case WebExceptionStatus.TrustFailure:
+                    case WebExceptionStatus.SecureChannelFailure:
+                        return "Error de certificado SSL/TLS (posible firewall o antivirus).";
+                    case WebExceptionStatus.NameResolutionFailure:
+                    case WebExceptionStatus.ProxyNameResolutionFailure:
+                    case WebExceptionStatus.ConnectFailure:
+                    case WebExceptionStatus.Timeout:
+                        return "Sin conexión con el servidor de actualizaciones.";
                 }
-                catch (Exception ex)
-                {
-                    return new UpdateReleaseInfo { CurrentVersion = version, ErrorMessage = ex.Message };
-                }
-            });
+            }
+
+            string message = Regex.Replace(ex.Message, @"\s+", " ").Trim();
+            return message.Length > 0 ? message : "Error al comunicarse con el servidor de actualizaciones.";
+        }
+
+        internal static string FormatUpdateError(HttpStatusCode statusCode)
+        {
+            switch (statusCode)
+            {
+                case HttpStatusCode.Forbidden:
+                    return "Límite de consultas excedido o acceso bloqueado (HTTP 403).";
+                case HttpStatusCode.ProxyAuthenticationRequired:
+                    return "El proxy de red requiere autenticación (HTTP 407).";
+                case HttpStatusCode.NotFound:
+                    return "No hay una versión publicada disponible (HTTP 404).";
+                default:
+                    return "El servidor devolvió un error (HTTP " + (int)statusCode + ").";
+            }
+        }
+
+        private static string FormatAndCloseUpdateError(Exception ex)
+        {
+            var webError = ex as WebException;
+            using (webError == null ? null : webError.Response)
+                return FormatUpdateError(ex);
         }
 
         // Progress runs on the download thread. The exit callback resumes on the caller's context.
@@ -270,7 +349,7 @@ namespace WebAgentManagerApp
             }
             catch (Exception ex)
             {
-                return new UpdateInstallResult { ErrorMessage = ex.Message };
+                return new UpdateInstallResult { ErrorMessage = FormatAndCloseUpdateError(ex) };
             }
             finally
             {
@@ -314,27 +393,25 @@ namespace WebAgentManagerApp
 
         private static HttpWebResponse OpenHttpsResponse(Uri uri, string accept)
         {
+            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288;
+            }
+            catch (NotSupportedException) { }
+
             for (int redirects = 0; redirects <= 5; redirects++)
             {
-                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
                 var request = (HttpWebRequest)WebRequest.Create(uri);
+                if (request.Proxy != null)
+                    request.Proxy.Credentials = CredentialCache.DefaultNetworkCredentials;
                 request.UserAgent = "WebAgentManager/" + Assembly.GetExecutingAssembly().GetName().Version;
                 request.Accept = accept;
                 request.AllowAutoRedirect = false;
                 request.Timeout = 30000;
                 request.ReadWriteTimeout = 30000;
 
-                HttpWebResponse response;
-                try
-                {
-                    response = (HttpWebResponse)request.GetResponse();
-                }
-                catch (WebException ex)
-                {
-                    if (ex.Response != null)
-                        ex.Response.Dispose();
-                    throw;
-                }
+                var response = (HttpWebResponse)request.GetResponse();
                 if (response.StatusCode == HttpStatusCode.OK)
                     return response;
 
@@ -343,7 +420,7 @@ namespace WebAgentManagerApp
                     int statusCode = (int)response.StatusCode;
                     if (statusCode != 301 && statusCode != 302 && statusCode != 303 &&
                         statusCode != 307 && statusCode != 308)
-                        throw new IOException("Respuesta HTTP inesperada: " + statusCode + ".");
+                        throw new IOException(FormatUpdateError(response.StatusCode));
                     Uri redirect;
                     string location = response.Headers[HttpResponseHeader.Location];
                     if (string.IsNullOrWhiteSpace(location) || !Uri.TryCreate(uri, location, out redirect) ||

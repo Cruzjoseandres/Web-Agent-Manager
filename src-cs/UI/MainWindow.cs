@@ -497,12 +497,25 @@ namespace WebAgentManagerApp
             try
             {
                 var release = await UpdateService.CheckForUpdatesAsync();
-                if (release.IsUpdateAvailable)
+                if (!string.IsNullOrWhiteSpace(release.ErrorMessage))
+                {
+                    if (manual)
+                    {
+                        const int maxErrorLength = 200;
+                        string error = release.ErrorMessage.Trim();
+                        if (error.Length > maxErrorLength)
+                        {
+                            int end = error.LastIndexOf(' ', maxErrorLength - 1);
+                            error = error.Substring(0, end >= maxErrorLength / 2 ? end : maxErrorLength - 1)
+                                .TrimEnd() + "…";
+                        }
+                        ShowToast("No se pudieron buscar actualizaciones: " + error);
+                    }
+                }
+                else if (release.IsUpdateAvailable)
                     availableUpdate = release;
                 else if (manual)
-                    ShowToast(string.IsNullOrEmpty(release.ErrorMessage)
-                        ? "Ya tienes la versión más reciente."
-                        : "No se pudieron buscar actualizaciones.");
+                    ShowToast("Ya tienes la versión más reciente.");
             }
             finally
             {
