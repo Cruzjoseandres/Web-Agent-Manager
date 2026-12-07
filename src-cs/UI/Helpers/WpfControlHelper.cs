@@ -37,7 +37,7 @@ namespace WebAgentManagerApp
 
         public static Button CreateGhostButton(string text, string iconName = null, bool isDestructive = false)
         {
-            return CreateButton(text, iconName, isDestructive ? AppleTheme.DestructiveRed : AppleTheme.SecondaryText,
+            return CreateButton(text, iconName, AppleTheme.SecondaryText,
                 Brushes.Transparent, isDestructive ? AppleTheme.BrushFromHex("#FFF1F0") : AppleTheme.SurfaceSecondary,
                 Brushes.Transparent);
         }

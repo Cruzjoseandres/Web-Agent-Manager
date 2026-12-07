@@ -6,6 +6,7 @@ namespace WebAgentManagerApp.Tests
     public static class UiPresentationHelperTests
     {
         private static int failures;
+        private static int passed;
 
         public static int Main()
         {
@@ -27,9 +28,12 @@ namespace WebAgentManagerApp.Tests
             Run("Detecta puertos locales libres u ocupados mediante Socket.Bind", TestCanBindLocalPort);
             Run("Genera argumentos silenciosos con /currentuser y comandos seguros de desinstalacion", TestSilentArgsAndUninstallCleanup);
 
+            PortProtectionServiceTests.RunAll(Run);
+            UpdateServiceTests.RunAll(Run);
+            Console.WriteLine(passed + " pruebas superadas de " + (passed + failures) + ".");
+
             if (failures == 0)
             {
-                Console.WriteLine("OK: 17 pruebas superadas.");
                 return 0;
             }
 
@@ -266,6 +270,7 @@ namespace WebAgentManagerApp.Tests
             try
             {
                 test();
+                passed++;
                 Console.WriteLine("PASS: " + name);
             }
             catch (Exception ex)

@@ -64,6 +64,7 @@ Name: "{autodesktop}\WebAgent Manager"; Filename: "{app}\WebAgentManager.exe"; T
 
 [Run]
 Filename: "{app}\WebAgentManager.exe"; Description: "Abrir TOTVS WebAgent Manager al finalizar"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\WebAgentManager.exe"; Flags: nowait skipifnotsilent
 
 [UninstallRun]
 Filename: "taskkill"; Parameters: "/f /im web-agent.exe"; Flags: runhidden; RunOnceId: "KillWebAgent"

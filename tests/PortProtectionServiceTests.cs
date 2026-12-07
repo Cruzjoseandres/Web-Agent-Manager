@@ -7,20 +7,13 @@ namespace WebAgentManagerApp.Tests
 {
     public static class PortProtectionServiceTests
     {
-        public static int Main()
+        internal static void RunAll(Action<string, Action> run)
         {
-            RunAll();
-            Console.WriteLine("OK: 5 pruebas de PortProtectionService.");
-            return 0;
-        }
-
-        public static void RunAll()
-        {
-            CollectsValidPortsFromClientsAndJson();
-            BuildsOrderedCommandsBelowDynamicRange();
-            OmitsDynamicRangeAtThreshold();
-            RejectsUnexpectedShellCommands();
-            RejectsInvalidFailedPortBeforeElevation();
+            run("CollectsValidPortsFromClientsAndJson", CollectsValidPortsFromClientsAndJson);
+            run("BuildsOrderedCommandsBelowDynamicRange", BuildsOrderedCommandsBelowDynamicRange);
+            run("OmitsDynamicRangeAtThreshold", OmitsDynamicRangeAtThreshold);
+            run("RejectsUnexpectedShellCommands", RejectsUnexpectedShellCommands);
+            run("RejectsInvalidFailedPortBeforeElevation", RejectsInvalidFailedPortBeforeElevation);
         }
 
         private static void CollectsValidPortsFromClientsAndJson()

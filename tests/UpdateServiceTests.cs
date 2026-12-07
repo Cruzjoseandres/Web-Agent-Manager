@@ -8,29 +8,14 @@ namespace WebAgentManagerApp.Tests
             "https://github.com/Cruzjoseandres/Web-Agent-Manager/releases/download/v1.2.3/WebAgentManager-Setup.exe";
         private const string InstallerName = "WebAgentManager-Setup.exe";
 
-        public static int Main()
+        internal static void RunAll(Action<string, Action> run)
         {
-            try
-            {
-                RunAll();
-                Console.WriteLine("OK: pruebas del servicio de actualizacion superadas.");
-                return 0;
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(ex);
-                return 1;
-            }
-        }
-
-        public static void RunAll()
-        {
-            TestVersionComparison();
-            TestInvalidVersions();
-            TestInstallerSelection();
-            TestMissingInstaller();
-            TestMalformedRelease();
-            TestSilentArguments();
+            run("TestVersionComparison", TestVersionComparison);
+            run("TestInvalidVersions", TestInvalidVersions);
+            run("TestInstallerSelection", TestInstallerSelection);
+            run("TestMissingInstaller", TestMissingInstaller);
+            run("TestMalformedRelease", TestMalformedRelease);
+            run("TestSilentArguments", TestSilentArguments);
         }
 
         private static void TestVersionComparison()

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
@@ -35,7 +36,6 @@ namespace WebAgentManagerApp
             public string ClientId;
             public string EnvId;
             public EnvironmentItem Env;
-            public Border CardBorder;
             public Border StatusPill;
             public TextBlock StatusTxt;
             public Button ActionBtn;
@@ -46,10 +46,12 @@ namespace WebAgentManagerApp
         private readonly List<EnvVisualBinding> envBindings = new List<EnvVisualBinding>();
         private readonly HashSet<int> startingPorts = new HashSet<int>();
         private bool isUpdatingLiveStatus = false;
+        private bool isRepairingPorts;
 
         // UI Controls
         private Border statusIconCircle;
-        private TextBlock statusIconText;
+        private Button updateButton;
+        private UpdateReleaseInfo availableUpdate;
         private TextBlock txtActiveBadge;
         private TextBlock txtActiveDetails;
         private StackPanel cardsPanel;
@@ -67,6 +69,8 @@ namespace WebAgentManagerApp
             SyncRegistryWithActiveClients();
             RefreshUI();
             StartStatusTimer();
+            Loaded += OnWindowLoaded;
+            Closed += (s, e) => statusTimer.Stop();
         }
 
         private void StartStatusTimer()
@@ -131,8 +135,8 @@ namespace WebAgentManagerApp
             MinWidth = 760;
             MinHeight = 560;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F8F9FA"));
-            FontFamily = new FontFamily("Segoe UI");
+            Background = AppleTheme.WindowBackground;
+            FontFamily = AppleTheme.InterfaceFont;
 
             try
             {
@@ -157,29 +161,29 @@ namespace WebAgentManagerApp
             // 1. ENCABEZADO
             Border headerBorder = new Border
             {
-                Background = Brushes.White,
-                CornerRadius = new CornerRadius(10),
+                Background = AppleTheme.CardBackground,
+                CornerRadius = new CornerRadius(AppleTheme.CardRadius),
                 Padding = new Thickness(20, 15, 20, 15),
                 Margin = new Thickness(0, 0, 0, 14),
-                BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E9ECEF")),
+                BorderBrush = AppleTheme.SubtleBorder,
                 BorderThickness = new Thickness(1)
             };
             StackPanel headerStack = new StackPanel();
             TextBlock titleTxt = new TextBlock
             {
                 Text = "TOTVS Protheus - Gestor de WebAgent",
-                FontSize = 20,
+                FontSize = AppleTheme.Title,
                 FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#212529"))
+                Foreground = AppleTheme.PrimaryText
             };
             TextBlock subTxt = new TextBlock
             {
-                Text = "Administra tus clientes y sus ambientes (Producción, Desarrollo, QA), con detección en tiempo real de los procesos de Windows.",
+                Text = "Clientes, ambientes y agentes de Windows",
                 FontSize = 13,
-                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6C757D")),
+                Foreground = AppleTheme.SecondaryText,
                 Margin = new Thickness(0, 3, 0, 0)
             };
-            headerStack.Children.Add(titleTxt);
+            headerStack.Children.Add(WithIcon("layers", titleTxt, AppleTheme.SystemBlue, 22));
             headerStack.Children.Add(subTxt);
             headerBorder.Child = headerStack;
             Grid.SetRow(headerBorder, 0);
@@ -188,11 +192,11 @@ namespace WebAgentManagerApp
             // 2. BANNER DE ESTADO ACTUAL (TIEMPO REAL EN WINDOWS)
             Border statusBorder = new Border
             {
-                Background = Brushes.White,
-                CornerRadius = new CornerRadius(10),
+                Background = AppleTheme.CardBackground,
+                CornerRadius = new CornerRadius(AppleTheme.CardRadius),
                 Padding = new Thickness(18, 14, 18, 14),
                 Margin = new Thickness(0, 0, 0, 14),
-                BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E9ECEF")),
+                BorderBrush = AppleTheme.SubtleBorder,
                 BorderThickness = new Thickness(1)
             };
             Grid statusGrid = new Grid();
@@ -208,23 +212,14 @@ namespace WebAgentManagerApp
                 Height = 40,
                 Margin = new Thickness(0, 0, 14, 0)
             };
-            statusIconText = new TextBlock
-            {
-                Text = "OK",
-                FontWeight = FontWeights.Bold,
-                FontSize = 12,
-                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0F5132")),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            statusIconCircle.Child = statusIconText;
+            statusIconCircle.Child = AppleTheme.CreateVectorIcon("check", 19, AppleTheme.SuccessText);
             Grid.SetColumn(statusIconCircle, 0);
             statusGrid.Children.Add(statusIconCircle);
 
             StackPanel statusInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             StackPanel line1 = new StackPanel { Orientation = Orientation.Horizontal };
-            line1.Children.Add(new TextBlock { Text = "Agentes en Windows: ", FontSize = 13, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#495057")) });
-            txtActiveBadge = new TextBlock { Text = "Cargando...", FontSize = 14, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0F5132")) };
+            line1.Children.Add(new TextBlock { Text = "Agentes en Windows: ", FontSize = 13, Foreground = AppleTheme.SecondaryText });
+            txtActiveBadge = new TextBlock { Text = "Cargando...", FontSize = 14, FontWeight = FontWeights.Bold, Foreground = AppleTheme.SuccessText };
             line1.Children.Add(txtActiveBadge);
             statusInfo.Children.Add(line1);
 
@@ -232,14 +227,14 @@ namespace WebAgentManagerApp
             {
                 Text = "Verificando procesos y puertos en Windows...",
                 FontSize = 12,
-                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6C757D")),
+                Foreground = AppleTheme.SecondaryText,
                 Margin = new Thickness(0, 2, 0, 0)
             };
             statusInfo.Children.Add(txtActiveDetails);
             Grid.SetColumn(statusInfo, 1);
             statusGrid.Children.Add(statusInfo);
 
-            Button btnRefresh = CreateStyledButton("\u21BB Actualizar", "#6C757D", false);
+            Button btnRefresh = WpfControlHelper.CreateSecondaryButton("Actualizar estado", "refresh");
             btnRefresh.Click += (s, e) => { ScanAllVersions(); RefreshUI(); ShowToast("Estado actualizado."); };
             Grid.SetColumn(btnRefresh, 2);
             statusGrid.Children.Add(btnRefresh);
@@ -256,11 +251,11 @@ namespace WebAgentManagerApp
 
             Border searchBorder = new Border
             {
-                Background = Brushes.White,
+                Background = AppleTheme.CardBackground,
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(12, 9, 12, 9),
                 Margin = new Thickness(0, 0, 0, 10),
-                BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#DEE2E6")),
+                BorderBrush = AppleTheme.SubtleBorder,
                 BorderThickness = new Thickness(1)
             };
             Grid searchGrid = new Grid();
@@ -274,24 +269,19 @@ namespace WebAgentManagerApp
                 Text = "Buscar:",
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#343A40")),
+                Foreground = AppleTheme.PrimaryText,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 10, 0)
             };
-            Grid.SetColumn(searchLabel, 0);
-            searchGrid.Children.Add(searchLabel);
+            searchGrid.Children.Add(WithIcon("search", searchLabel, AppleTheme.SecondaryText));
 
-            txtSearch = new TextBox
-            {
-                FontSize = 13,
-                Padding = new Thickness(9, 6, 9, 6),
-                MaxLength = 200,
-                ToolTip = "Busca por nombre de cliente, ambiente o dirección IP/URL."
-            };
+            txtSearch = WpfControlHelper.CreateStyledTextBox();
+            txtSearch.MaxLength = 200;
+            txtSearch.ToolTip = "Busca por nombre de cliente, ambiente o dirección IP/URL.";
             Grid.SetColumn(txtSearch, 1);
             searchGrid.Children.Add(txtSearch);
 
-            Button btnClearSearch = CreateStyledButton("Limpiar", "#6C757D", false);
+            Button btnClearSearch = WpfControlHelper.CreateGhostButton("Limpiar", "close");
             btnClearSearch.Margin = new Thickness(8, 0, 0, 0);
             btnClearSearch.IsEnabled = false;
             btnClearSearch.Opacity = 0.55;
@@ -307,7 +297,7 @@ namespace WebAgentManagerApp
             {
                 Text = "Todos los clientes",
                 FontSize = 12,
-                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6C757D")),
+                Foreground = AppleTheme.SecondaryText,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(12, 0, 0, 0)
             };
@@ -330,12 +320,12 @@ namespace WebAgentManagerApp
                 Orientation = Orientation.Horizontal
             };
 
-            Button btnNewClient = CreateStyledButton("+ Nuevo Cliente", "#0D6EFD", true);
+            Button btnNewClient = WpfControlHelper.CreatePrimaryButton("Nuevo Cliente", "plus");
             btnNewClient.Padding = new Thickness(16, 9, 16, 9);
             btnNewClient.Click += (s, e) => OpenClientDialog(null);
             toolbar.Children.Add(btnNewClient);
 
-            Button btnScan = CreateStyledButton("\U0001F50D Escanear Equipo", "#495057", false);
+            Button btnScan = WpfControlHelper.CreateSecondaryButton("Escanear equipo", "search");
             btnScan.Margin = new Thickness(10, 0, 0, 0);
             btnScan.Click += (s, e) => {
                 int found = ScanAllVersions();
@@ -344,24 +334,24 @@ namespace WebAgentManagerApp
             };
             toolbar.Children.Add(btnScan);
 
-            Button btnImport = CreateStyledButton("\U0001F4E5 Importar Instalador (.exe)", "#198754", false);
+            Button btnImport = WpfControlHelper.CreateSecondaryButton("Importar Instalador (.exe)", "download");
             btnImport.Margin = new Thickness(10, 0, 0, 0);
             btnImport.Click += (s, e) => ImportInstallerManual();
             toolbar.Children.Add(btnImport);
 
-            Button btnExport = CreateStyledButton("\U0001F4E4 Exportar Config (TI)", "#495057", false);
+            Button btnExport = WpfControlHelper.CreateSecondaryButton("Exportar Config (TI)", "external");
             btnExport.Margin = new Thickness(10, 0, 0, 0);
             btnExport.ToolTip = "Exporta todos los clientes y ambientes a un archivo JSON para compartir con el equipo.";
             btnExport.Click += (s, e) => ExportConfiguration();
             toolbar.Children.Add(btnExport);
 
-            Button btnImportCfg = CreateStyledButton("\U0001F4C2 Importar Config", "#495057", false);
+            Button btnImportCfg = WpfControlHelper.CreateSecondaryButton("Importar Config", "download");
             btnImportCfg.Margin = new Thickness(10, 0, 0, 0);
             btnImportCfg.ToolTip = "Importa un archivo JSON de clientes y ambientes generado por TI o compañeros.";
             btnImportCfg.Click += (s, e) => ImportConfiguration();
             toolbar.Children.Add(btnImportCfg);
 
-            Button btnKillIdle = CreateStyledButton("\U0001F9F9 Limpiar Puertos Libres", "#6C757D", false);
+            Button btnKillIdle = WpfControlHelper.CreateGhostButton("Limpiar puertos libres", "settings");
             btnKillIdle.Margin = new Thickness(10, 0, 0, 0);
             btnKillIdle.ToolTip = "Cierra procesos en espera sin desconectar los que tienen una pestaña activa.";
             btnKillIdle.Click += (s, e) => {
@@ -391,10 +381,10 @@ namespace WebAgentManagerApp
             // 5. BARRA INFERIOR (FOOTER)
             Border footerBorder = new Border
             {
-                Background = Brushes.White,
-                CornerRadius = new CornerRadius(10),
+                Background = AppleTheme.CardBackground,
+                CornerRadius = new CornerRadius(AppleTheme.CardRadius),
                 Padding = new Thickness(16, 10, 16, 10),
-                BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E9ECEF")),
+                BorderBrush = AppleTheme.SubtleBorder,
                 BorderThickness = new Thickness(1)
             };
             Grid footerGrid = new Grid();
@@ -405,21 +395,26 @@ namespace WebAgentManagerApp
             {
                 Text = "Listo para operar.",
                 FontSize = 12,
-                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#495057")),
+                Foreground = AppleTheme.SecondaryText,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            Grid.SetColumn(txtToast, 0);
-            footerGrid.Children.Add(txtToast);
+            txtToast.TextWrapping = TextWrapping.Wrap;
+            txtToast.Margin = new Thickness(0, 0, 12, 0);
+            footerGrid.Children.Add(WithIcon("info", txtToast, AppleTheme.SecondaryText));
 
             StackPanel footerButtons = new StackPanel { Orientation = Orientation.Horizontal };
 
-            Button btnUninstall = CreateStyledButton("Desinstalar", "#6C757D", false);
+            Button btnUninstall = WpfControlHelper.CreateGhostButton("Desinstalar", "trash", true);
             btnUninstall.Margin = new Thickness(0, 0, 8, 0);
             btnUninstall.ToolTip = "Desinstala WebAgent Manager y limpia accesos directos, protocolo URL y archivos creados.";
             btnUninstall.Click += (s, e) => ConfirmAndUninstall();
+            updateButton = WpfControlHelper.CreateSecondaryButton("Buscar actualizaciones", "refresh");
+            updateButton.Margin = new Thickness(0, 0, 8, 0);
+            updateButton.Click += OnUpdateClick;
+            footerButtons.Children.Add(updateButton);
             footerButtons.Children.Add(btnUninstall);
 
-            Button btnKillAll = CreateStyledButton("\u26A1 Detener Todos los Agentes", "#DC3545", false);
+            Button btnKillAll = WpfControlHelper.CreateGhostButton("Detener todos los agentes", "stop", true);
             btnKillAll.ToolTip = "Finaliza todos los procesos web-agent.exe que se estén ejecutando en Windows.";
             btnKillAll.Click += (s, e) => {
                 var res = MessageBox.Show("¿Deseas cerrar todos los procesos de WebAgent que se estén ejecutando en Windows?", "Confirmar detención total", MessageBoxButton.YesNo, MessageBoxImage.Warning);
@@ -442,10 +437,97 @@ namespace WebAgentManagerApp
             Content = mainGrid;
         }
 
-        private Button CreateStyledButton(string text, string hexColor, bool isPrimary)
+        private async void OnWindowLoaded(object sender, RoutedEventArgs e)
         {
-            return WpfControlHelper.CreateStyledButton(text, hexColor, isPrimary);
+            Loaded -= OnWindowLoaded;
+            await CheckForUpdatesAsync(false);
         }
+
+        private async Task CheckForUpdatesAsync(bool manual)
+        {
+            updateButton.IsEnabled = false;
+            SetButtonLabel(updateButton, "Buscando…", "refresh");
+            try
+            {
+                var release = await UpdateService.CheckForUpdatesAsync();
+                if (release.IsUpdateAvailable)
+                    availableUpdate = release;
+                else if (manual)
+                    ShowToast(string.IsNullOrEmpty(release.ErrorMessage)
+                        ? "Ya tienes la versión más reciente."
+                        : "No se pudieron buscar actualizaciones.");
+            }
+            finally
+            {
+                ResetUpdateButton();
+            }
+        }
+
+        private async void OnUpdateClick(object sender, RoutedEventArgs e)
+        {
+            if (!updateButton.IsEnabled) return;
+            var release = availableUpdate;
+            if (release == null)
+            {
+                await CheckForUpdatesAsync(true);
+                return;
+            }
+
+            if (MessageBox.Show(this, "Se descargará " + release.TagName
+                + ". La aplicación se cerrará y volverá a abrirse al terminar.",
+                "Actualizar WebAgent Manager", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                return;
+
+            updateButton.IsEnabled = false;
+            SetButtonLabel(updateButton, "Descargando…", "download");
+            IProgress<int> progress = new Progress<int>(percentage =>
+            {
+                if (!updateButton.IsEnabled)
+                    SetButtonLabel(updateButton, percentage == 100 ? "Abriendo instalador…"
+                        : "Descargando " + percentage + "%", "download");
+            });
+            try
+            {
+                var result = await UpdateService.DownloadAndStartInstallerAsync(release, progress.Report);
+                if (result.Success)
+                    Application.Current.Shutdown();
+                else
+                    MessageBox.Show(this, "No se pudo instalar la actualización:\n" + result.ErrorMessage,
+                        "Actualización", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            finally
+            {
+                ResetUpdateButton();
+            }
+        }
+
+        private void ResetUpdateButton()
+        {
+            string label = availableUpdate == null ? "Buscar actualizaciones"
+                : "Actualizar (v" + availableUpdate.TagName.TrimStart('v', 'V') + ")";
+            SetButtonLabel(updateButton, label, availableUpdate == null ? "refresh" : "download");
+            updateButton.IsEnabled = true;
+        }
+
+        private static void SetButtonLabel(Button button, string label, string icon)
+        {
+            button.Content = WithIcon(icon, new TextBlock { Text = label }, button.Foreground);
+            System.Windows.Automation.AutomationProperties.SetName(button, label);
+        }
+
+        private static Grid WithIcon(string icon, FrameworkElement content, Brush color, double size = 16)
+        {
+            var row = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var glyph = AppleTheme.CreateVectorIcon(icon, size, color);
+            glyph.Margin = new Thickness(0, 0, 8, 0);
+            row.Children.Add(glyph);
+            Grid.SetColumn(content, 1);
+            row.Children.Add(content);
+            return row;
+        }
+
 
         // ================= ESCANEO Y GESTIÓN DE VERSIONES =================
         public int ScanAllVersions()
@@ -757,20 +839,22 @@ namespace WebAgentManagerApp
 
                 if (prepResult.Status == "PORT_RESERVED_OS")
                 {
-                    string extra = prepResult.SocketError == 10013
-                        ? "Windows (WinNAT / WSL / Hyper-V) tiene este puerto dentro de un rango excluido (Error 10013 - Acceso denegado al socket)."
-                        : "Windows no permitió abrir el puerto local " + port + " (SocketError " + prepResult.SocketError + ").";
-                    MessageBox.Show(
-                        extra + "\n\nPor eso WebAgent fallaba con la ventana negra 'Could not start!'.\n\n" +
-                        "Cómo resolverlo:\n" +
-                        "1. Cambia el puerto del agente en este ambiente a uno libre (y también en el .ini del AppServer), o\n" +
-                        "2. Ejecuta PowerShell como Administrador: net stop winnat && net start winnat (o reinicia Windows) para liberar el rango reservado.\n\n" +
-                        "Puedes revisar los rangos bloqueados con: netsh int ipv4 show excludedportrange protocol=tcp",
-                        "Puerto " + port + " reservado por Windows",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
-                    await UpdateAllLiveStatusesAsync();
-                    return;
+                    if (prepResult.SocketError == 10013)
+                    {
+                        if (!await OfferPortRepairAsync(port))
+                        {
+                            await UpdateAllLiveStatusesAsync();
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        MessageBox.Show(this, "Windows no permitió abrir el puerto " + port
+                            + " (SocketError " + prepResult.SocketError + ").", "Puerto no disponible",
+                            MessageBoxButton.OK, MessageBoxImage.Warning);
+                        await UpdateAllLiveStatusesAsync();
+                        return;
+                    }
                 }
 
                 if (prepResult.Status == "PORT_BLOCKED" && prepResult.BlockingProcess != null)
@@ -816,6 +900,81 @@ namespace WebAgentManagerApp
 
             await System.Threading.Tasks.Task.Delay(500);
             await UpdateAllLiveStatusesAsync();
+        }
+
+        private async Task<bool> OfferPortRepairAsync(int port)
+        {
+            if (isRepairingPorts)
+            {
+                ShowToast("Ya hay una reparación de puertos en curso.");
+                return false;
+            }
+
+            isRepairingPorts = true;
+            try
+            {
+                if (!ConfirmPortRepair(port)) return false;
+
+                ShowToast("Reparando el puerto " + port + "…");
+                var result = await Task.Run(() => PortProtectionService.RepairAndProtectPorts(port, configFile));
+                if (result.WasCancelled)
+                {
+                    ShowToast("Se canceló la solicitud de administrador.");
+                    return false;
+                }
+                if (result.CanBindAfterRepair)
+                {
+                    ShowToast("Puerto " + port + " liberado. Reintentando el inicio…");
+                    return true;
+                }
+
+                ShowToast("El puerto " + port + " sigue sin estar disponible.");
+                MessageBox.Show(this, result.Message, "No se pudo liberar el puerto " + port,
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            finally
+            {
+                isRepairingPorts = false;
+            }
+        }
+
+        private bool ConfirmPortRepair(int port)
+        {
+            var dialog = new Window
+            {
+                Title = "Puerto " + port + " reservado por Windows",
+                Owner = this,
+                SizeToContent = SizeToContent.Height,
+                Width = 470,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                ResizeMode = ResizeMode.NoResize,
+                ShowInTaskbar = false,
+                Background = AppleTheme.WindowBackground,
+                FontFamily = AppleTheme.InterfaceFont
+            };
+            var content = new StackPanel();
+            var explanation = new TextBlock
+            {
+                Text = "Windows denegó el acceso al puerto " + port
+                    + " (Error 10013). La reparación ajustará las reservas de puertos y reiniciará WinNAT. "
+                    + "Windows solicitará permisos de administrador.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = AppleTheme.PrimaryText,
+                Margin = new Thickness(0, 0, 0, 16)
+            };
+            content.Children.Add(WithIcon("shield", explanation, AppleTheme.SystemBlue));
+            var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+            var cancel = WpfControlHelper.CreateGhostButton("Cancelar");
+            cancel.IsCancel = true;
+            actions.Children.Add(cancel);
+            var repair = WpfControlHelper.CreatePrimaryButton("Liberar y proteger puertos ahora (Admin)", "shield");
+            repair.IsDefault = true;
+            repair.Click += (s, e) => dialog.DialogResult = true;
+            actions.Children.Add(repair);
+            content.Children.Add(actions);
+            dialog.Content = WpfControlHelper.CreateCard(content);
+            return dialog.ShowDialog() == true;
         }
 
         public async void StopEnvironment(EnvironmentItem env)
@@ -890,15 +1049,15 @@ namespace WebAgentManagerApp
             {
                 bool hasRogue21021 = activePorts.Any(p => p.Port == 21021);
                 statusIconCircle.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hasRogue21021 ? "#FFF3CD" : "#D1E7DD"));
-                statusIconText.Text = hasRogue21021 ? "!" : "OK";
-                statusIconText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hasRogue21021 ? "#664D03" : "#0F5132"));
+                statusIconCircle.Child = AppleTheme.CreateVectorIcon(hasRogue21021 ? "bolt" : "check", 19,
+                    hasRogue21021 ? AppleTheme.BrushFromHex("#875000") : AppleTheme.SuccessText);
 
                 txtActiveBadge.Text = string.Join("  \u2022  ", runningEnvsList.ToArray());
                 txtActiveBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hasRogue21021 ? "#664D03" : "#0F5132"));
 
                 if (hasRogue21021 && !activePorts.Any(p => p.Port != 21021))
                 {
-                    txtActiveDetails.Text = "Detectado instalador genérico en puerto 21021. Para entrar a Maprial BIB u otro ambiente, pulsa '\u25B6 Iniciar' en su tarjeta.";
+                    txtActiveDetails.Text = "Detectado instalador genérico en puerto 21021. Para entrar a Maprial BIB u otro ambiente, pulsa 'Iniciar' en su tarjeta.";
                 }
                 else
                 {
@@ -907,12 +1066,11 @@ namespace WebAgentManagerApp
             }
             else
             {
-                statusIconCircle.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E9ECEF"));
-                statusIconText.Text = "OFF";
-                statusIconText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6C757D"));
+                statusIconCircle.Background = AppleTheme.SubtleBorder;
+                statusIconCircle.Child = AppleTheme.CreateVectorIcon("stop", 19, AppleTheme.SecondaryText);
 
                 txtActiveBadge.Text = "Ninguno (WebAgent en reposo / Detenido)";
-                txtActiveBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6C757D"));
+                txtActiveBadge.Foreground = AppleTheme.SecondaryText;
                 txtActiveDetails.Text = "Los agentes se iniciarán automáticamente al navegar en Protheus o puedes pulsar 'Iniciar' en cualquiera de tus ambientes.";
             }
         }
@@ -926,49 +1084,42 @@ namespace WebAgentManagerApp
                 int envPort = b.EnvPort;
                 PortProcessHelper.PortOwnerInfo po = (envPort > 0) ? activePorts.FirstOrDefault(p => p.Port == envPort) : null;
                 bool isRunning = (po != null);
+                if (b.LastRunning != isRunning)
+                {
+                    b.LastRunning = isRunning;
+                    SetEnvironmentAction(b.ActionBtn, isRunning);
+                }
 
                 if (isRunning)
                 {
-                    b.CardBorder.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F0FFF4"));
-                    b.CardBorder.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#86EFAC"));
-                    b.CardBorder.BorderThickness = new Thickness(2);
 
                     b.StatusPill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D1E7DD"));
-                    b.StatusTxt.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0F5132"));
+                    b.StatusTxt.Foreground = AppleTheme.SuccessText;
                     if (po != null && po.HasEstablishedConnection)
                     {
-                        b.StatusTxt.Text = "\u25CF Conectado al Navegador (PID " + po.Pid + ")";
+                        b.StatusTxt.Text = "Conectado al Navegador (PID " + po.Pid + ")";
                     }
                     else
                     {
-                        b.StatusTxt.Text = "\u25CF En ejecución (Port " + envPort + " \u2022 PID " + (po != null ? po.Pid.ToString() : "") + ")";
+                        b.StatusTxt.Text = "En ejecución (Port " + envPort + " \u2022 PID " + (po != null ? po.Pid.ToString() : "") + ")";
                     }
 
-                    b.ActionBtn.Content = "\u25FC Detener";
-                    b.ActionBtn.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#DC3545"));
-                    b.ActionBtn.Foreground = Brushes.White;
-                    b.ActionBtn.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#DC3545"));
-                    b.ActionBtn.Tag = "STOP";
-                    b.LastRunning = true;
                 }
                 else
                 {
-                    b.CardBorder.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F8F9FA"));
-                    b.CardBorder.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E9ECEF"));
-                    b.CardBorder.BorderThickness = new Thickness(1);
 
-                    b.StatusPill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E9ECEF"));
-                    b.StatusTxt.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6C757D"));
-                    b.StatusTxt.Text = "\u25CB Detenido";
+                    b.StatusPill.Background = AppleTheme.SubtleBorder;
+                    b.StatusTxt.Foreground = AppleTheme.SecondaryText;
+                    b.StatusTxt.Text = "Detenido";
 
-                    b.ActionBtn.Content = "\u25B6 Iniciar";
-                    b.ActionBtn.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#198754"));
-                    b.ActionBtn.Foreground = Brushes.White;
-                    b.ActionBtn.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#198754"));
-                    b.ActionBtn.Tag = "START";
-                    b.LastRunning = false;
                 }
             }
+        }
+
+        private static void SetEnvironmentAction(Button button, bool running)
+        {
+            button.Tag = running ? "STOP" : "START";
+            SetButtonLabel(button, running ? "Detener" : "Iniciar", running ? "stop" : "play");
         }
 
         private void RefreshUI(bool refreshActivePorts = true)
@@ -989,11 +1140,11 @@ namespace WebAgentManagerApp
                 if (txtSearchSummary != null) txtSearchSummary.Text = "0 clientes";
                 Border emptyState = new Border
                 {
-                    Background = Brushes.White,
-                    CornerRadius = new CornerRadius(10),
+                    Background = AppleTheme.CardBackground,
+                    CornerRadius = new CornerRadius(AppleTheme.CardRadius),
                     Padding = new Thickness(30),
                     Margin = new Thickness(0, 10, 0, 0),
-                    BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E9ECEF")),
+                    BorderBrush = AppleTheme.SubtleBorder,
                     BorderThickness = new Thickness(1)
                 };
                 StackPanel sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
@@ -1002,14 +1153,14 @@ namespace WebAgentManagerApp
                     Text = "No tienes ningún cliente registrado todavía.",
                     FontSize = 16,
                     FontWeight = FontWeights.Bold,
-                    Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#495057")),
+                    Foreground = AppleTheme.SecondaryText,
                     HorizontalAlignment = HorizontalAlignment.Center
                 });
                 sp.Children.Add(new TextBlock
                 {
-                    Text = "Haz clic en '+ Nuevo Cliente' para agregar tu primer cliente, o usa 'Importar Config' si TI te compartió un archivo.",
+                    Text = "Haz clic en 'Nuevo Cliente' para agregar tu primer cliente, o usa 'Importar Config' si TI te compartió un archivo.",
                     FontSize = 13,
-                    Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6C757D")),
+                    Foreground = AppleTheme.SecondaryText,
                     Margin = new Thickness(0, 6, 0, 0),
                     HorizontalAlignment = HorizontalAlignment.Center
                 });
@@ -1033,17 +1184,9 @@ namespace WebAgentManagerApp
                 bool isCollapsed = collapsedClientKeys.Contains(clientKey);
                 bool showEnvironments = UiPresentationHelper.ShouldShowEnvironments(isCollapsed, searchText);
 
-                Border clientCard = new Border
-                {
-                    Background = Brushes.White,
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(18, 16, 18, 16),
-                    Margin = new Thickness(0, 0, 0, 14),
-                    BorderThickness = new Thickness(1),
-                    BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E9ECEF"))
-                };
-
                 StackPanel cardContent = new StackPanel();
+                Border clientCard = WpfControlHelper.CreateCard(cardContent, new Thickness(18, 16, 18, 16));
+                clientCard.Margin = new Thickness(2, 2, 4, 14);
 
                 // Cabecera del Cliente
                 Grid headerGrid = new Grid();
@@ -1053,12 +1196,12 @@ namespace WebAgentManagerApp
                 StackPanel titleStack = new StackPanel();
                 TextBlock nameTxt = new TextBlock
                 {
-                    Text = "\U0001F3E2  " + cli.Name,
+                    Text = cli.Name,
                     FontSize = 17,
                     FontWeight = FontWeights.Bold,
-                    Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#212529"))
+                    Foreground = AppleTheme.PrimaryText
                 };
-                titleStack.Children.Add(nameTxt);
+                titleStack.Children.Add(WithIcon("building", nameTxt, AppleTheme.SystemBlue));
 
                 string descPart = !string.IsNullOrWhiteSpace(cli.Description) ? cli.Description + "  \u2022  " : "";
                 int countEnv = cli.Environments != null ? cli.Environments.Count : 0;
@@ -1071,7 +1214,7 @@ namespace WebAgentManagerApp
                 {
                     Text = descPart + environmentSummary,
                     FontSize = 12,
-                    Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6C757D")),
+                    Foreground = AppleTheme.SecondaryText,
                     Margin = new Thickness(0, 2, 0, 0)
                 };
                 titleStack.Children.Add(subTxt);
@@ -1082,10 +1225,9 @@ namespace WebAgentManagerApp
 
                 ClientItem curCli = cli;
                 string currentClientKey = clientKey;
-                Button btnCollapse = CreateStyledButton(
-                    showEnvironments ? "\u25B2 Ocultar (" + visibleEnvironments.Count + ")" : "\u25BC Mostrar (" + countEnv + ")",
-                    "#495057",
-                    false);
+                Button btnCollapse = WpfControlHelper.CreateGhostButton(
+                    showEnvironments ? "Ocultar (" + visibleEnvironments.Count + ")" : "Mostrar (" + countEnv + ")",
+                    showEnvironments ? "chevron-down" : "chevron-right");
                 btnCollapse.Margin = new Thickness(0, 0, 8, 0);
                 btnCollapse.ToolTip = string.IsNullOrWhiteSpace(searchText)
                     ? "Muestra u oculta los ambientes de este cliente."
@@ -1102,17 +1244,17 @@ namespace WebAgentManagerApp
                 };
                 clientActions.Children.Add(btnCollapse);
 
-                Button btnAddEnv = CreateStyledButton("+ Agregar Ambiente", "#0D6EFD", true);
+                Button btnAddEnv = WpfControlHelper.CreatePrimaryButton("Agregar Ambiente", "plus");
                 btnAddEnv.Margin = new Thickness(0, 0, 8, 0);
                 btnAddEnv.Click += (s, e) => OpenEnvironmentDialog(curCli, null);
                 clientActions.Children.Add(btnAddEnv);
 
-                Button btnEditCli = CreateStyledButton("Editar", "#6C757D", false);
+                Button btnEditCli = WpfControlHelper.CreateIconButton("edit", "Editar cliente");
                 btnEditCli.Margin = new Thickness(0, 0, 8, 0);
                 btnEditCli.Click += (s, e) => OpenClientDialog(curCli);
                 clientActions.Children.Add(btnEditCli);
 
-                Button btnDelCli = CreateStyledButton("Eliminar", "#DC3545", false);
+                Button btnDelCli = WpfControlHelper.CreateIconButton("trash", "Eliminar cliente", true);
                 btnDelCli.Click += (s, e) => {
                     var res = MessageBox.Show("¿Seguro que deseas eliminar el cliente '" + curCli.Name + "' y todos sus ambientes?", "Confirmar eliminación", MessageBoxButton.YesNo, MessageBoxImage.Question);
                     if (res == MessageBoxResult.Yes)
@@ -1142,16 +1284,16 @@ namespace WebAgentManagerApp
                 {
                     Border emptyEnv = new Border
                     {
-                        Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F8F9FA")),
-                        CornerRadius = new CornerRadius(6),
+                        Background = AppleTheme.WindowBackground,
+                        CornerRadius = new CornerRadius(AppleTheme.ControlRadius),
                         Padding = new Thickness(14),
                         Margin = new Thickness(0, 4, 0, 0)
                     };
                     emptyEnv.Child = new TextBlock
                     {
-                        Text = "Este cliente aún no tiene ambientes configurados. Haz clic en '+ Agregar Ambiente' arriba para registrar Producción, Desarrollo, etc.",
+                        Text = "Este cliente aún no tiene ambientes configurados. Haz clic en 'Agregar Ambiente' arriba para registrar Producción, Desarrollo, etc.",
                         FontSize = 12,
-                        Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6C757D")),
+                        Foreground = AppleTheme.SecondaryText,
                         FontStyle = FontStyles.Italic
                     };
                     envsPanel.Children.Add(emptyEnv);
@@ -1171,17 +1313,12 @@ namespace WebAgentManagerApp
                         PortProcessHelper.PortOwnerInfo po = (envPort > 0) ? activePorts.FirstOrDefault(p => p.Port == envPort) : null;
                         bool isRunning = (po != null);
 
-                        Border envCard = new Border
-                        {
-                            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(isRunning ? "#F0FFF4" : "#F8F9FA")),
-                            BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(isRunning ? "#86EFAC" : "#E9ECEF")),
-                            BorderThickness = new Thickness(isRunning ? 2 : 1),
-                            CornerRadius = new CornerRadius(6),
-                            Padding = new Thickness(14, 10, 14, 10),
-                            Margin = new Thickness(0, 0, 0, 8)
-                        };
-
                         Grid envGrid = new Grid();
+                        Border envCard = WpfControlHelper.CreateCard(envGrid, new Thickness(14, 10, 14, 10), AppleTheme.ControlRadius);
+                        envCard.Background = AppleTheme.SurfaceSecondary;
+                        envCard.Effect = null;
+                        envCard.BorderThickness = new Thickness(0);
+                        envCard.Margin = new Thickness(0, 0, 0, 8);
                         envGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                         envGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -1191,26 +1328,26 @@ namespace WebAgentManagerApp
                         StackPanel r1 = new StackPanel { Orientation = Orientation.Horizontal };
                         TextBlock envTitle = new TextBlock
                         {
-                            Text = "\U0001F4CC " + env.Name,
+                            Text = env.Name,
                             FontSize = 14,
                             FontWeight = FontWeights.Bold,
-                            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#212529")),
+                            Foreground = AppleTheme.PrimaryText,
                             Margin = new Thickness(0, 0, 10, 0),
                             VerticalAlignment = VerticalAlignment.Center
                         };
-                        r1.Children.Add(envTitle);
+                        r1.Children.Add(WithIcon("server", envTitle, AppleTheme.SecondaryText));
 
                         Border verBadge = new Border
                         {
-                            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0D6EFD")),
-                            CornerRadius = new CornerRadius(4),
+                            Background = AppleTheme.CardBackground,
+                            CornerRadius = new CornerRadius(AppleTheme.BadgeRadius),
                             Padding = new Thickness(6, 2, 6, 2),
                             Margin = new Thickness(0, 0, 8, 0)
                         };
                         verBadge.Child = new TextBlock
                         {
                             Text = env.VersionFolder ?? "web-agent",
-                            Foreground = Brushes.White,
+                            Foreground = AppleTheme.SecondaryText,
                             FontSize = 11,
                             FontWeight = FontWeights.SemiBold
                         };
@@ -1218,15 +1355,15 @@ namespace WebAgentManagerApp
 
                         Border portBadge = new Border
                         {
-                            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6C757D")),
-                            CornerRadius = new CornerRadius(4),
+                            Background = AppleTheme.CardBackground,
+                            CornerRadius = new CornerRadius(AppleTheme.BadgeRadius),
                             Padding = new Thickness(6, 2, 6, 2),
                             Margin = new Thickness(0, 0, 8, 0)
                         };
                         portBadge.Child = new TextBlock
                         {
                             Text = "Puerto: " + (envPort > 0 ? envPort.ToString() : "(auto)"),
-                            Foreground = Brushes.White,
+                            Foreground = AppleTheme.SecondaryText,
                             FontSize = 11,
                             FontWeight = FontWeights.SemiBold
                         };
@@ -1240,7 +1377,7 @@ namespace WebAgentManagerApp
                             TextBlock r2 = new TextBlock
                             {
                                 FontSize = 12,
-                                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#495057")),
+                                Foreground = AppleTheme.SecondaryText,
                                 Margin = new Thickness(0, 3, 0, 0)
                             };
 
@@ -1253,7 +1390,7 @@ namespace WebAgentManagerApp
                                     string currentBrowserUrl = browserUrl;
                                     Hyperlink serverLink = new Hyperlink(new Run(env.ServerIp.Trim()))
                                     {
-                                        Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0D6EFD")),
+                                        Foreground = AppleTheme.SystemBlue,
                                         Cursor = Cursors.Hand,
                                         ToolTip = "Abrir en el navegador predeterminado"
                                     };
@@ -1293,7 +1430,7 @@ namespace WebAgentManagerApp
                         StackPanel r3 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0) };
                         Border statusPill = new Border
                         {
-                            CornerRadius = new CornerRadius(10),
+                            CornerRadius = new CornerRadius(AppleTheme.CardRadius),
                             Padding = new Thickness(8, 2, 8, 2)
                         };
                         TextBlock statusTxt = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold };
@@ -1301,21 +1438,21 @@ namespace WebAgentManagerApp
                         if (isRunning)
                         {
                             statusPill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D1E7DD"));
-                            statusTxt.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0F5132"));
+                            statusTxt.Foreground = AppleTheme.SuccessText;
                             if (po != null && po.HasEstablishedConnection)
                             {
-                                statusTxt.Text = "\u25CF Conectado al Navegador (PID " + po.Pid + ")";
+                                statusTxt.Text = "Conectado al Navegador (PID " + po.Pid + ")";
                             }
                             else
                             {
-                                statusTxt.Text = "\u25CF En ejecución (Port " + envPort + " \u2022 PID " + po.Pid + ")";
+                                statusTxt.Text = "En ejecución (Port " + envPort + " \u2022 PID " + po.Pid + ")";
                             }
                         }
                         else
                         {
-                            statusPill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E9ECEF"));
-                            statusTxt.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6C757D"));
-                            statusTxt.Text = "\u25CB Detenido";
+                            statusPill.Background = AppleTheme.SubtleBorder;
+                            statusTxt.Foreground = AppleTheme.SecondaryText;
+                            statusTxt.Text = "Detenido";
                         }
                         statusPill.Child = statusTxt;
                         r3.Children.Add(statusPill);
@@ -1328,9 +1465,9 @@ namespace WebAgentManagerApp
                         StackPanel envActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
                         EnvironmentItem curEnv = env;
-                        Button btnToggle = CreateStyledButton(isRunning ? "\u25FC Detener" : "\u25B6 Iniciar", isRunning ? "#DC3545" : "#198754", true);
+                        Button btnToggle = WpfControlHelper.CreatePrimaryButton(null);
                         btnToggle.Margin = new Thickness(0, 0, 6, 0);
-                        btnToggle.Tag = isRunning ? "STOP" : "START";
+                        SetEnvironmentAction(btnToggle, isRunning);
                         btnToggle.Click += (s, e) =>
                         {
                             if ((string)btnToggle.Tag == "STOP")
@@ -1340,12 +1477,12 @@ namespace WebAgentManagerApp
                         };
                         envActions.Children.Add(btnToggle);
 
-                        Button btnEditEnv = CreateStyledButton("Editar", "#6C757D", false);
+                        Button btnEditEnv = WpfControlHelper.CreateIconButton("edit", "Editar ambiente");
                         btnEditEnv.Margin = new Thickness(0, 0, 6, 0);
                         btnEditEnv.Click += (s, e) => OpenEnvironmentDialog(curCli, curEnv);
                         envActions.Children.Add(btnEditEnv);
 
-                        Button btnDelEnv = CreateStyledButton("Eliminar", "#DC3545", false);
+                        Button btnDelEnv = WpfControlHelper.CreateIconButton("trash", "Eliminar ambiente", true);
                         btnDelEnv.Click += (s, e) => {
                             var res = MessageBox.Show("¿Seguro que deseas eliminar el ambiente '" + curEnv.Name + "'?", "Confirmar eliminación", MessageBoxButton.YesNo, MessageBoxImage.Question);
                             if (res == MessageBoxResult.Yes)
@@ -1363,7 +1500,6 @@ namespace WebAgentManagerApp
                         Grid.SetColumn(envActions, 1);
                         envGrid.Children.Add(envActions);
 
-                        envCard.Child = envGrid;
                         envsPanel.Children.Add(envCard);
 
                         // Registrar vinculación visual para actualización en vivo
@@ -1372,7 +1508,6 @@ namespace WebAgentManagerApp
                             ClientId = cli.Id,
                             EnvId = env.Id,
                             Env = env,
-                            CardBorder = envCard,
                             StatusPill = statusPill,
                             StatusTxt = statusTxt,
                             ActionBtn = btnToggle,
@@ -1383,7 +1518,6 @@ namespace WebAgentManagerApp
                 }
 
                 if (showEnvironments) cardContent.Children.Add(envsPanel);
-                clientCard.Child = cardContent;
                 cardsPanel.Children.Add(clientCard);
             }
 
@@ -1399,11 +1533,11 @@ namespace WebAgentManagerApp
             {
                 Border noResults = new Border
                 {
-                    Background = Brushes.White,
-                    CornerRadius = new CornerRadius(10),
+                    Background = AppleTheme.CardBackground,
+                    CornerRadius = new CornerRadius(AppleTheme.CardRadius),
                     Padding = new Thickness(30),
                     Margin = new Thickness(0, 10, 0, 0),
-                    BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E9ECEF")),
+                    BorderBrush = AppleTheme.SubtleBorder,
                     BorderThickness = new Thickness(1)
                 };
                 StackPanel noResultsContent = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
@@ -1412,14 +1546,14 @@ namespace WebAgentManagerApp
                     Text = "No se encontraron clientes ni ambientes.",
                     FontSize = 16,
                     FontWeight = FontWeights.Bold,
-                    Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#495057")),
+                    Foreground = AppleTheme.SecondaryText,
                     HorizontalAlignment = HorizontalAlignment.Center
                 });
                 noResultsContent.Children.Add(new TextBlock
                 {
                     Text = "Prueba con otro nombre de cliente, ambiente o dirección IP.",
                     FontSize = 13,
-                    Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6C757D")),
+                    Foreground = AppleTheme.SecondaryText,
                     Margin = new Thickness(0, 6, 0, 0),
                     HorizontalAlignment = HorizontalAlignment.Center
                 });
@@ -1431,7 +1565,7 @@ namespace WebAgentManagerApp
         private void ShowToast(string message)
         {
             txtToast.Text = message;
-            txtToast.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#198754"));
+            txtToast.Foreground = AppleTheme.SuccessText;
         }
 
         private void OpenClientDialog(ClientItem existingClient)
