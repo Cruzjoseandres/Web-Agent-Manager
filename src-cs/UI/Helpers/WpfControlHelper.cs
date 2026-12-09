@@ -41,6 +41,16 @@ namespace WebAgentManagerApp
                 AppleTheme.IsDarkMode ? AppleTheme.ControlBorder : AppleTheme.SubtleBorder, Brushes.Transparent);
         }
 
+        public static Button CreatePrimaryButton(string text, bool isDestructive)
+        {
+            if (!isDestructive) return CreatePrimaryButton(text);
+
+            Brush background = AppleTheme.DestructiveRed;
+            Brush foreground = ReadableForeground(AppleTheme.PrimaryText, background);
+            return CreateButton(text, null, foreground, background,
+                Tint(background, Colors.White, 0.16), Brushes.Transparent);
+        }
+
         public static Button CreateGhostButton(string text, string iconName = null, bool isDestructive = false)
         {
             return CreateButton(text, iconName, AppleTheme.SecondaryText,
@@ -336,20 +346,31 @@ namespace WebAgentManagerApp
             Brush background = AppleTheme.BrushFromHex(bgHex);
             if (AppleTheme.IsDarkMode)
                 background = Tint(AppleTheme.CardBackground, ((SolidColorBrush)background).Color, 0.15);
+            return CreateBadge(text, background, ReadableForeground(AppleTheme.BrushFromHex(fgHex), background));
+        }
+
+        public static Border CreateMetadataChip(string text, bool isMonospace = true)
+        {
+            return CreateBadge(text, AppleTheme.ChipBackground, AppleTheme.ChipText, AppleTheme.ChipBorder, isMonospace);
+        }
+
+        public static Border CreateBadge(string text, Brush background, Brush foreground,
+            Brush borderBrush = null, bool useMonospace = false)
+        {
             return new Border
             {
                 Background = background,
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(borderBrush == null ? 0 : 1),
                 CornerRadius = new CornerRadius(AppleTheme.BadgeRadius),
                 Padding = new Thickness(8, 3, 8, 3),
                 Child = new TextBlock
                 {
                     Text = text,
-                    FontFamily = AppleTheme.InterfaceFont,
-                    FontSize = AppleTheme.Caption,
+                    FontFamily = useMonospace ? AppleTheme.Monospace : AppleTheme.InterfaceFont,
+                    FontSize = borderBrush == null ? AppleTheme.Caption : 11.5,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = AppleTheme.IsDarkMode
-                        ? ReadableForeground(AppleTheme.BrushFromHex(fgHex), background)
-                        : AppleTheme.BrushFromHex(fgHex)
+                    Foreground = foreground
                 }
             };
         }

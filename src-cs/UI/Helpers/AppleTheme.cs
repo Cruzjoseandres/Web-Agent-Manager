@@ -45,6 +45,10 @@ namespace WebAgentManagerApp
         private static readonly ThemeBrush WarningTintBackgroundColors = new ThemeBrush("#FFF3CD", "#483515");
         private static readonly ThemeBrush WarningTextColors = new ThemeBrush("#664D03", "#FFBC57");
         private static readonly ThemeBrush PrimaryButtonHoverColors = new ThemeBrush("#005BBF", "#409CFF");
+        private static readonly ThemeBrush ChipBackgroundColors = new ThemeBrush("#EFEFF4", "#3A3A3C");
+        private static readonly ThemeBrush ChipTextColors = new ThemeBrush("#3A3A3C", "#E5E5EA");
+        private static readonly ThemeBrush ErrorTintBackgroundColors = new ThemeBrush("#FFF1F0", "#512825");
+        private static readonly ThemeBrush ErrorTextColors = new ThemeBrush("#A52119", "#FF8178");
 
         public static Brush WindowBackground { get { return WindowBackgroundColors.Active; } }
         public static Brush CardBackground { get { return CardBackgroundColors.Active; } }
@@ -67,6 +71,12 @@ namespace WebAgentManagerApp
         public static Brush WarningTintBackground { get { return WarningTintBackgroundColors.Active; } }
         public static Brush WarningText { get { return WarningTextColors.Active; } }
         public static Brush PrimaryButtonHover { get { return PrimaryButtonHoverColors.Active; } }
+        public static Brush ChipBackground { get { return ChipBackgroundColors.Active; } }
+        public static Brush ChipBorder { get { return IsDarkMode ? ControlBorder : SubtleBorder; } }
+        public static Brush ChipText { get { return ChipTextColors.Active; } }
+        public static Brush DialogBackdrop { get { return Brushes.Transparent; } }
+        public static Brush ErrorTintBackground { get { return ErrorTintBackgroundColors.Active; } }
+        public static Brush ErrorText { get { return ErrorTextColors.Active; } }
 
         public static bool IsDarkMode { get; private set; }
 
@@ -119,7 +129,7 @@ namespace WebAgentManagerApp
         public const double Caption = 12;
         public const double CardRadius = 12;
         public const double ControlRadius = 8;
-        public const double BadgeRadius = 999;
+        public const double BadgeRadius = 6;
 
         internal static SolidColorBrush BrushFromHex(string hex)
         {
@@ -162,6 +172,8 @@ namespace WebAgentManagerApp
                 case "close": data = "M3,3 L13,13 M13,3 L3,13"; break;
                 case "stop": data = "M3,3 H13 V13 H3 Z"; break;
                 case "info": data = "M15,8 A7,7 0 1 1 1,8 A7,7 0 1 1 15,8 M8,7 V12 M8,4 V4.5"; break;
+                case "question": data = "M15,8 A7,7 0 1 1 1,8 A7,7 0 1 1 15,8 M6,5.5 C6,3 10,3 10,5.5 C10,7 8,7.2 8,9 M8,11.5 V12"; break;
+                case "warning": data = "M7,2.5 Q8,1 9,2.5 L15,13 Q15.7,14.5 14,14.5 H2 Q0.3,14.5 1,13 Z M8,6 V9 M8,11.5 V12"; break;
                 default: throw new ArgumentException("Unknown vector icon: " + iconName, "iconName");
             }
 
