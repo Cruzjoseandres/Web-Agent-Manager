@@ -19,6 +19,23 @@ function getSha256(asset, fallback) {
 
 const PRIVATE_REFERENCE = /github(?:\.com)?|cruzjoseandres/i;
 
+const BRAND_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="blue" x2="1" y2="1">
+      <stop stop-color="#0A84FF"/>
+      <stop offset="1" stop-color="#0055D4"/>
+    </linearGradient>
+    <linearGradient id="shine" x2="0" y2="1">
+      <stop stop-color="#FFFFFF" stop-opacity=".10"/>
+      <stop offset=".55" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <path id="shape" d="M30 2H70C91 2 98 9 98 30V70C98 91 91 98 70 98H30C9 98 2 91 2 70V30C2 9 9 2 30 2Z"/>
+  </defs>
+  <use href="#shape" fill="url(#blue)"/>
+  <use href="#shape" fill="url(#shine)" stroke="#FFFFFF" stroke-opacity=".22"/>
+  <path fill="#FFFFFF" d="M57 20L26 55H46L43 80L74 43H54Z"/>
+</svg>`;
+
 function sanitizeReleaseNotes(notes) {
   if (typeof notes !== "string") return "";
   return notes.split("\n").filter(line => !PRIVATE_REFERENCE.test(line)).join("\n");
@@ -72,6 +89,7 @@ function renderHtml(info) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <title>TOTVS WebAgent Manager — Descarga oficial</title>
   <meta name="description" content="Gestor moderno de clientes, ambientes y versiones para TOTVS WebAgent en Windows." />
   <script>
@@ -154,16 +172,6 @@ function renderHtml(info) {
       font-weight: 600;
       font-size: 16px;
       letter-spacing: -0.01em;
-    }
-    .brand-icon {
-      width: 36px;
-      height: 36px;
-      border-radius: 10px;
-      background: linear-gradient(145deg, #0A84FF, #0055D4);
-      display: grid;
-      place-items: center;
-      color: #fff;
-      box-shadow: 0 4px 12px rgba(0, 122, 255, 0.28);
     }
     .pill {
       display: inline-flex;
@@ -410,11 +418,7 @@ function renderHtml(info) {
   <div class="wrap">
     <header class="nav">
       <div class="brand">
-        <div class="brand-icon" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
-          </svg>
-        </div>
+        <img class="brand-icon" src="/favicon.svg" width="36" height="36" alt="" />
         <span>TOTVS WebAgent Manager</span>
       </div>
       <div class="nav-right">
@@ -607,6 +611,19 @@ export default {
   async fetch(request) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
+
+    if (request.method === "GET" && path === "/favicon.svg") {
+      return new Response(BRAND_ICON, {
+        headers: {
+          "Content-Type": "image/svg+xml; charset=utf-8",
+          "Cache-Control": "public, max-age=86400"
+        }
+      });
+    }
+
+    if (request.method === "GET" && path === "/favicon.ico") {
+      return Response.redirect(url.origin + "/favicon.svg", 302);
+    }
 
     if (path === "/") {
       const info = await getLatestReleaseInfo();
