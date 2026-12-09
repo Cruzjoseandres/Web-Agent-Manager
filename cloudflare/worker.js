@@ -20,20 +20,27 @@ function getSha256(asset, fallback) {
 const PRIVATE_REFERENCE = /github(?:\.com)?|cruzjoseandres/i;
 
 const BRAND_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path fill="#FFF" stroke="#000" stroke-opacity=".08"
+    d="M28 .5H72C90 .5 99.5 10 99.5 28V72C99.5 90 90 99.5 72 99.5H28C10 99.5 .5 90 .5 72V28C.5 10 10 .5 28 .5Z"/>
+  <g fill="none" stroke="#007B7A">
+    <ellipse cx="50" cy="49" rx="34" ry="34.6" stroke-width="5"/>
+    <path stroke-width="2.6"
+      d="M50 14.4C41 14.4 32.5 32 32.5 49S41 83.6 50 83.6 67.5 66 67.5 49 59 14.4 50 14.4ZM50 14.4V83.6M20 31.7H80M16 48.5H84M20 66.6H80"/>
+  </g>
   <defs>
-    <linearGradient id="blue" x2="1" y2="1">
-      <stop stop-color="#0A84FF"/>
-      <stop offset="1" stop-color="#0055D4"/>
-    </linearGradient>
-    <linearGradient id="shine" x2="0" y2="1">
-      <stop stop-color="#FFFFFF" stop-opacity=".10"/>
-      <stop offset=".55" stop-color="#FFFFFF" stop-opacity="0"/>
-    </linearGradient>
-    <path id="shape" d="M30 2H70C91 2 98 9 98 30V70C98 91 91 98 70 98H30C9 98 2 91 2 70V30C2 9 9 2 30 2Z"/>
+    <g id="rear-user">
+      <path d="M32.6 59.3C32.6 52.7 37.3 46.7 42.2 46.7S51.8 52.7 51.8 59.3Z"/>
+      <circle cx="42.2" cy="41.8" r="5.2"/>
+    </g>
+    <g id="front-user">
+      <path d="M39.9 66.6C39.9 60 45.7 54.5 52.4 54.5S64.6 60 64.6 66.6Q64.6 69.1 61.8 69.1H42.7Q39.9 69.1 39.9 66.6Z"/>
+      <circle cx="52.8" cy="48.5" r="6.5"/>
+    </g>
   </defs>
-  <use href="#shape" fill="url(#blue)"/>
-  <use href="#shape" fill="url(#shine)" stroke="#FFFFFF" stroke-opacity=".22"/>
-  <path fill="#FFFFFF" d="M57 20L26 55H46L43 80L74 43H54Z"/>
+  <use href="#rear-user" fill="#FFF" stroke="#FFF" stroke-width="2.3" stroke-linejoin="round"/>
+  <use href="#rear-user" fill="#4A4A4A"/>
+  <use href="#front-user" fill="#FFF" stroke="#FFF" stroke-width="2.3" stroke-linejoin="round"/>
+  <use href="#front-user" fill="#4A4A4A"/>
 </svg>`;
 
 function sanitizeReleaseNotes(notes) {
