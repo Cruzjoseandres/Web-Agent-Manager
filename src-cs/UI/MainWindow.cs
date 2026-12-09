@@ -350,7 +350,7 @@ namespace WebAgentManagerApp
             btnScan.Click += (s, e) => {
                 int found = ScanAllVersions();
                 RefreshUI();
-                MessageBox.Show("Se encontraron " + detectedVersions.Count + " versiones de WebAgent listas y protegidas.", "Escaneo Completo", MessageBoxButton.OK, MessageBoxImage.Information);
+                AppleDialog.ShowInfo(this, "Se encontraron " + detectedVersions.Count + " versiones de WebAgent listas y protegidas.", "Escaneo Completo");
             };
             toolbar.Children.Add(btnScan);
 
@@ -441,8 +441,8 @@ namespace WebAgentManagerApp
             Button btnKillAll = WpfControlHelper.CreateGhostButton("Detener todos los agentes", "stop", true);
             btnKillAll.ToolTip = "Finaliza todos los procesos web-agent.exe que se estén ejecutando en Windows.";
             btnKillAll.Click += (s, e) => {
-                var res = MessageBox.Show("¿Deseas cerrar todos los procesos de WebAgent que se estén ejecutando en Windows?", "Confirmar detención total", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-                if (res == MessageBoxResult.Yes)
+                if (AppleDialog.Confirm(this, "¿Deseas cerrar todos los procesos de WebAgent que se estén ejecutando en Windows?", "Confirmar detención total",
+                    "Detener todos", "Cancelar", kind: AppleDialogKind.Warning, isDestructive: true))
                 {
                     StopAllWebAgents();
                     RefreshUI();
@@ -533,9 +533,9 @@ namespace WebAgentManagerApp
                 return;
             }
 
-            if (MessageBox.Show(this, "Se descargará " + release.TagName
+            if (!AppleDialog.Confirm(this, "Se descargará " + release.TagName
                 + ". La aplicación se cerrará y volverá a abrirse al terminar.",
-                "Actualizar WebAgent Manager", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                "Actualizar WebAgent Manager", "Actualizar ahora", "Más tarde", AppleDialogKind.Question, false))
                 return;
 
             SetUpdateProgress("Descargando…", "download");
@@ -551,8 +551,8 @@ namespace WebAgentManagerApp
                 if (result.Success)
                     Application.Current.Shutdown();
                 else
-                    MessageBox.Show(this, "No se pudo instalar la actualización:\n" + result.ErrorMessage,
-                        "Actualización", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    AppleDialog.ShowWarning(this, "No se pudo instalar la actualización:\n" + result.ErrorMessage,
+                        "Actualización");
             }
             finally
             {
@@ -648,13 +648,12 @@ namespace WebAgentManagerApp
                     string baseErr = !string.IsNullOrWhiteSpace(result.ErrorMessage)
                         ? result.ErrorMessage
                         : "No se encontró 7z.exe ni 7-Zip instalado.";
-                    var ask = MessageBox.Show(
+                    bool install7Zip = AppleDialog.Confirm(this,
                         baseErr + "\n\n¿Deseas intentar instalar 7-Zip oficial ahora mediante Windows (winget) y reintentar la importación?",
                         "Falta 7-Zip para extraer instalador",
-                        MessageBoxButton.YesNo,
-                        MessageBoxImage.Question);
+                        "Instalar 7-Zip", "Cancelar");
 
-                    if (ask == MessageBoxResult.Yes)
+                    if (install7Zip)
                     {
                         ShowToast("Instalando 7-Zip oficial via winget...");
                         bool installed7z = await System.Threading.Tasks.Task.Run(() =>
@@ -696,7 +695,7 @@ namespace WebAgentManagerApp
                         ? "\n(Se importó usando el instalador silencioso nativo porque no se encontró 7z.exe en la PC)."
                         : "";
                     ShowToast("Versión " + importedName + " importada.");
-                    MessageBox.Show("La versión " + importedName + " fue importada exitosamente y ya está disponible en tu lista." + extraNote, "Importación Exitosa", MessageBoxButton.OK, MessageBoxImage.Information);
+                    AppleDialog.ShowSuccess(this, "La versión " + importedName + " fue importada exitosamente y ya está disponible en tu lista." + extraNote, "Importación Exitosa");
                 }
                 else
                 {
@@ -704,7 +703,7 @@ namespace WebAgentManagerApp
                         ? result.ErrorMessage
                         : "No se pudo extraer el instalador seleccionado. Asegúrate de que sea un archivo de instalación oficial de WebAgent.";
                     ShowToast("Error al importar instalador.");
-                    MessageBox.Show(errMsg, "Error al importar instalador", MessageBoxButton.OK, MessageBoxImage.Error);
+                    AppleDialog.ShowError(this, errMsg, "Error al importar instalador");
                 }
             }
             finally
@@ -716,38 +715,30 @@ namespace WebAgentManagerApp
 
         private void ConfirmAndUninstall()
         {
-            var confirm = MessageBox.Show(
+            bool confirm = AppleDialog.Confirm(this,
                 "¿Deseas desinstalar WebAgent Manager de esta PC?\n\n" +
                 "Se detendrán los procesos web-agent.exe activos y se eliminarán los accesos directos, temporales y el registro del protocolo URL 'web-agent:'.",
                 "Desinstalar WebAgent Manager",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning);
-            if (confirm != MessageBoxResult.Yes) return;
+                "Desinstalar", "Cancelar", kind: AppleDialogKind.Warning, isDestructive: true);
+            if (!confirm) return;
 
-            var dataChoice = MessageBox.Show(
+            bool? deleteAll = AppleDialog.Choose(this,
                 "¿Deseas eliminar también todos los archivos guardados (tu lista clientes.json y todas las versiones extraídas de WebAgent)?\n\n" +
-                "• Sí = Borrar todo por completo (%LOCALAPPDATA%\\Programs\\WebAgentManager).\n" +
-                "• No = Desinstalar la app y limpiar accesos directos/registro, pero conservar config\\ y versions\\.",
-                "Limpieza de archivos y configuraciones",
-                MessageBoxButton.YesNoCancel,
-                MessageBoxImage.Question);
-            if (dataChoice == MessageBoxResult.Cancel) return;
-
-            bool deleteAll = (dataChoice == MessageBoxResult.Yes);
+                "• Borrar todo elimina %LOCALAPPDATA%\\Programs\\WebAgentManager.\n" +
+                "• Conservar datos desinstala la app y limpia accesos directos y registro, conservando config\\ y versions\\.",
+                "Limpieza de archivos y configuraciones", "Borrar todo", "Conservar datos", "Cancelar");
+            if (!deleteAll.HasValue) return;
             try
             {
                 if (statusTimer != null) statusTimer.Stop();
-                UninstallService.ExecuteCleanUninstall(deleteAll);
-                MessageBox.Show(
-                    "Desinstalación iniciada. La aplicación se cerrará y limpiará los archivos en unos segundos.",
-                    "Desinstalación completada",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                UninstallService.ExecuteCleanUninstall(deleteAll.Value);
+                AppleDialog.ShowSuccess(this, "Desinstalación iniciada. La aplicación se cerrará y limpiará los archivos en unos segundos.",
+                    "Desinstalación completada");
                 Application.Current.Shutdown();
             }
             catch (Exception ex)
             {
-                MessageBox.Show("No se pudo completar la desinstalación:\n" + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppleDialog.ShowError(this, "No se pudo completar la desinstalación:\n" + ex.Message, "Error");
             }
         }
 
@@ -765,7 +756,7 @@ namespace WebAgentManagerApp
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Error al guardar clientes: " + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppleDialog.ShowError(this, "Error al guardar clientes: " + ex.Message, "Error");
             }
         }
 
@@ -784,12 +775,12 @@ namespace WebAgentManagerApp
                 {
                     ConfigService.ExportConfiguration(clients, sfd.FileName);
                     ShowToast("Configuración exportada correctamente.");
-                    MessageBox.Show("Configuración de ambientes exportada exitosamente a:\n" + sfd.FileName + "\n\nEste archivo contiene todos los clientes, ambientes, versiones y puertos.\nPuedes compartirlo con el equipo para que lo importen con 1 clic.", "Exportación Exitosa", MessageBoxButton.OK, MessageBoxImage.Information);
+                    AppleDialog.ShowSuccess(this, "Configuración de ambientes exportada exitosamente a:\n" + sfd.FileName + "\n\nEste archivo contiene todos los clientes, ambientes, versiones y puertos.\nPuedes compartirlo con el equipo para que lo importen con 1 clic.", "Exportación Exitosa");
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Error al exportar configuración: " + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppleDialog.ShowError(this, "Error al exportar configuración: " + ex.Message, "Error");
             }
         }
 
@@ -811,12 +802,12 @@ namespace WebAgentManagerApp
                     SyncRegistryWithActiveClients();
                     RefreshUI();
                     ShowToast("Configuración importada exitosamente.");
-                    MessageBox.Show(string.Format("Configuración importada exitosamente:\n- {0} cliente(s) nuevo(s)\n- {1} ambiente(s) nuevo(s)\n- {2} ambiente(s) actualizados\n\nTodos los puertos y versiones ya quedaron listos.", addedClients, addedEnvs, updatedEnvs), "Importación Exitosa", MessageBoxButton.OK, MessageBoxImage.Information);
+                    AppleDialog.ShowSuccess(this, string.Format("Configuración importada exitosamente:\n- {0} cliente(s) nuevo(s)\n- {1} ambiente(s) nuevo(s)\n- {2} ambiente(s) actualizados\n\nTodos los puertos y versiones ya quedaron listos.", addedClients, addedEnvs, updatedEnvs), "Importación Exitosa");
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Error al importar configuración: " + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppleDialog.ShowError(this, "Error al importar configuración: " + ex.Message, "Error");
             }
         }
 
@@ -831,7 +822,7 @@ namespace WebAgentManagerApp
             string targetExe = SmartRouter.ResolveVersionExecutable(targetFolder);
             if (string.IsNullOrEmpty(targetExe) || !File.Exists(targetExe))
             {
-                MessageBox.Show("No se encontró el ejecutable de la versión: " + targetFolder + ".\nUsa el botón 'Importar Instalador (.exe)' para agregarla.", "Versión no encontrada", MessageBoxButton.OK, MessageBoxImage.Warning);
+                AppleDialog.ShowWarning(this, "No se encontró el ejecutable de la versión: " + targetFolder + ".\nUsa el botón 'Importar Instalador (.exe)' para agregarla.", "Versión no encontrada");
                 return;
             }
 
@@ -918,9 +909,8 @@ namespace WebAgentManagerApp
                     }
                     else
                     {
-                        MessageBox.Show(this, "Windows no permitió abrir el puerto " + port
-                            + " (SocketError " + prepResult.SocketError + ").", "Puerto no disponible",
-                            MessageBoxButton.OK, MessageBoxImage.Warning);
+                        AppleDialog.ShowWarning(this, "Windows no permitió abrir el puerto " + port
+                            + " (SocketError " + prepResult.SocketError + ").", "Puerto no disponible");
                         await UpdateAllLiveStatusesAsync();
                         return;
                     }
@@ -932,11 +922,8 @@ namespace WebAgentManagerApp
                     string detail = blk.IsWebAgent
                         ? "Ya hay otro proceso web-agent.exe (PID " + blk.Pid + ") ocupando el puerto " + port + " y no se pudo cerrar automáticamente (probablemente se ejecuta como Administrador o en otra sesión)."
                         : "El puerto " + port + " ya está ocupado por el proceso '" + blk.ProcessName + "' (PID " + blk.Pid + ").";
-                    MessageBox.Show(
-                        detail + "\n\nCiérralo desde el Administrador de tareas o cambia el puerto del agente en este ambiente para evitar el error 'Could not initialize!'.",
-                        "Puerto " + port + " ocupado",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
+                    AppleDialog.ShowWarning(this, detail + "\n\nCiérralo desde el Administrador de tareas o cambia el puerto del agente en este ambiente para evitar el error 'Could not initialize!'.",
+                        "Puerto " + port + " ocupado");
                     await UpdateAllLiveStatusesAsync();
                     return;
                 }
@@ -960,7 +947,7 @@ namespace WebAgentManagerApp
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Error al iniciar WebAgent: " + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppleDialog.ShowError(this, "Error al iniciar WebAgent: " + ex.Message, "Error");
             }
             finally
             {
@@ -998,8 +985,7 @@ namespace WebAgentManagerApp
                 }
 
                 ShowToast("El puerto " + port + " sigue sin estar disponible.");
-                MessageBox.Show(this, result.Message, "No se pudo liberar el puerto " + port,
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                AppleDialog.ShowWarning(this, result.Message, "No se pudo liberar el puerto " + port);
                 return false;
             }
             finally
@@ -1010,40 +996,11 @@ namespace WebAgentManagerApp
 
         private bool ConfirmPortRepair(int port)
         {
-            var dialog = new Window
-            {
-                Title = "Puerto " + port + " reservado por Windows",
-                Owner = this,
-                SizeToContent = SizeToContent.Height,
-                Width = 470,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                ResizeMode = ResizeMode.NoResize,
-                ShowInTaskbar = false,
-                Background = AppleTheme.WindowBackground,
-                FontFamily = AppleTheme.InterfaceFont
-            };
-            var content = new StackPanel();
-            var explanation = new TextBlock
-            {
-                Text = "Windows denegó el acceso al puerto " + port
-                    + " (Error 10013). La reparación ajustará las reservas de puertos y reiniciará WinNAT. "
-                    + "Windows solicitará permisos de administrador.",
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = AppleTheme.PrimaryText,
-                Margin = new Thickness(0, 0, 0, 16)
-            };
-            content.Children.Add(WithIcon("shield", explanation, AppleTheme.SystemBlue));
-            var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-            var cancel = WpfControlHelper.CreateGhostButton("Cancelar");
-            cancel.IsCancel = true;
-            actions.Children.Add(cancel);
-            var repair = WpfControlHelper.CreatePrimaryButton("Liberar y proteger puertos ahora (Admin)", "shield");
-            repair.IsDefault = true;
-            repair.Click += (s, e) => dialog.DialogResult = true;
-            actions.Children.Add(repair);
-            content.Children.Add(actions);
-            dialog.Content = WpfControlHelper.CreateCard(content);
-            return dialog.ShowDialog() == true;
+            return AppleDialog.Confirm(this, "Windows denegó el acceso al puerto " + port
+                + " (Error 10013). La reparación ajustará las reservas de puertos y reiniciará WinNAT. "
+                + "Windows solicitará permisos de administrador.",
+                "Puerto " + port + " reservado por Windows",
+                "Liberar y proteger puertos ahora (Admin)", "Cancelar", AppleDialogKind.Warning);
         }
 
         public async void StopEnvironment(EnvironmentItem env)
@@ -1060,7 +1017,7 @@ namespace WebAgentManagerApp
                     if (killed)
                         ShowToast("WebAgent en puerto " + port + " detenido.");
                     else
-                        MessageBox.Show("No se pudo detener WebAgent en puerto " + port + " (PID " + existing.Pid + "). Si se ejecuta como Administrador, ciérralo desde el Administrador de tareas.", "Permisos insuficientes", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        AppleDialog.ShowWarning(this, "No se pudo detener WebAgent en puerto " + port + " (PID " + existing.Pid + "). Si se ejecuta como Administrador, ciérralo desde el Administrador de tareas.", "Permisos insuficientes");
                 }
             }
             await System.Threading.Tasks.Task.Delay(300);
@@ -1325,8 +1282,8 @@ namespace WebAgentManagerApp
 
                 Button btnDelCli = WpfControlHelper.CreateIconButton("trash", "Eliminar cliente", true);
                 btnDelCli.Click += (s, e) => {
-                    var res = MessageBox.Show("¿Seguro que deseas eliminar el cliente '" + curCli.Name + "' y todos sus ambientes?", "Confirmar eliminación", MessageBoxButton.YesNo, MessageBoxImage.Question);
-                    if (res == MessageBoxResult.Yes)
+                    if (AppleDialog.Confirm(this, "¿Seguro que deseas eliminar el cliente '" + curCli.Name + "' y todos sus ambientes?", "Confirmar eliminación",
+                        "Eliminar", "Cancelar", kind: AppleDialogKind.Warning, isDestructive: true))
                     {
                         if (curCli.Environments != null)
                         {
@@ -1406,36 +1363,15 @@ namespace WebAgentManagerApp
                         };
                         r1.Children.Add(WithIcon("server", envTitle, AppleTheme.SecondaryText));
 
-                        Border verBadge = new Border
-                        {
-                            Background = AppleTheme.CardBackground,
-                            CornerRadius = new CornerRadius(AppleTheme.BadgeRadius),
-                            Padding = new Thickness(6, 2, 6, 2),
-                            Margin = new Thickness(0, 0, 8, 0)
-                        };
-                        verBadge.Child = new TextBlock
-                        {
-                            Text = env.VersionFolder ?? "web-agent",
-                            Foreground = AppleTheme.SecondaryText,
-                            FontSize = 11,
-                            FontWeight = FontWeights.SemiBold
-                        };
+                        Border verBadge = WpfControlHelper.CreateMetadataChip(env.VersionFolder ?? "web-agent");
+                        verBadge.Margin = new Thickness(0, 0, 8, 0);
+                        verBadge.VerticalAlignment = VerticalAlignment.Center;
                         r1.Children.Add(verBadge);
 
-                        Border portBadge = new Border
-                        {
-                            Background = AppleTheme.CardBackground,
-                            CornerRadius = new CornerRadius(AppleTheme.BadgeRadius),
-                            Padding = new Thickness(6, 2, 6, 2),
-                            Margin = new Thickness(0, 0, 8, 0)
-                        };
-                        portBadge.Child = new TextBlock
-                        {
-                            Text = "Puerto: " + (envPort > 0 ? envPort.ToString() : "(auto)"),
-                            Foreground = AppleTheme.SecondaryText,
-                            FontSize = 11,
-                            FontWeight = FontWeights.SemiBold
-                        };
+                        Border portBadge = WpfControlHelper.CreateMetadataChip(
+                            "Puerto: " + (envPort > 0 ? envPort.ToString() : "(auto)"), isMonospace: false);
+                        portBadge.Margin = new Thickness(0, 0, 8, 0);
+                        portBadge.VerticalAlignment = VerticalAlignment.Center;
                         r1.Children.Add(portBadge);
 
                         envInfo.Children.Add(r1);
@@ -1475,7 +1411,7 @@ namespace WebAgentManagerApp
                                         }
                                         catch (Exception ex)
                                         {
-                                            MessageBox.Show("No se pudo abrir la dirección en el navegador:\n" + ex.Message, "No se pudo abrir el enlace", MessageBoxButton.OK, MessageBoxImage.Warning);
+                                            AppleDialog.ShowWarning(this, "No se pudo abrir la dirección en el navegador:\n" + ex.Message, "No se pudo abrir el enlace");
                                         }
                                         e.Handled = true;
                                     };
@@ -1499,7 +1435,7 @@ namespace WebAgentManagerApp
                         StackPanel r3 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0) };
                         Border statusPill = new Border
                         {
-                            CornerRadius = new CornerRadius(AppleTheme.CardRadius),
+                            CornerRadius = new CornerRadius(AppleTheme.BadgeRadius),
                             Padding = new Thickness(8, 2, 8, 2)
                         };
                         TextBlock statusTxt = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold };
@@ -1553,8 +1489,8 @@ namespace WebAgentManagerApp
 
                         Button btnDelEnv = WpfControlHelper.CreateIconButton("trash", "Eliminar ambiente", true);
                         btnDelEnv.Click += (s, e) => {
-                            var res = MessageBox.Show("¿Seguro que deseas eliminar el ambiente '" + curEnv.Name + "'?", "Confirmar eliminación", MessageBoxButton.YesNo, MessageBoxImage.Question);
-                            if (res == MessageBoxResult.Yes)
+                            if (AppleDialog.Confirm(this, "¿Seguro que deseas eliminar el ambiente '" + curEnv.Name + "'?", "Confirmar eliminación",
+                                "Eliminar", "Cancelar", kind: AppleDialogKind.Warning, isDestructive: true))
                             {
                                 StopEnvironment(curEnv);
                                 curCli.Environments.Remove(curEnv);

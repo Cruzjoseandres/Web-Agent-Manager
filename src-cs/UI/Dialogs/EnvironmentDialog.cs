@@ -219,7 +219,7 @@ namespace WebAgentManagerApp
             btnSave.Click += (s, e) => {
                 if (string.IsNullOrWhiteSpace(txtName.Text))
                 {
-                    MessageBox.Show("Debes ingresar un nombre para el ambiente (ej. Producción o Desarrollo).", "Campo requerido", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    AppleDialog.ShowWarning(dlg, "Debes ingresar un nombre para el ambiente (ej. Producción o Desarrollo).", "Campo requerido");
                     return;
                 }
                 string finalServerUrl = UiPresentationHelper.BuildServerAddress(
@@ -229,13 +229,13 @@ namespace WebAgentManagerApp
                 );
                 if (string.IsNullOrWhiteSpace(finalServerUrl))
                 {
-                    MessageBox.Show("Debes ingresar al menos la IP o Host del servidor y el Puerto Web.", "Campos requeridos", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    AppleDialog.ShowWarning(dlg, "Debes ingresar al menos la IP o Host del servidor y el Puerto Web.", "Campos requeridos");
                     return;
                 }
                 string chosenVer = cboVersions.Text.Trim();
                 if (string.IsNullOrWhiteSpace(chosenVer))
                 {
-                    MessageBox.Show("Debes seleccionar o escribir la versión de WebAgent requerida.", "Campo requerido", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    AppleDialog.ShowWarning(dlg, "Debes seleccionar o escribir la versión de WebAgent requerida.", "Campo requerido");
                     return;
                 }
 

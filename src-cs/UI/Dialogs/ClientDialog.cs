@@ -53,7 +53,7 @@ namespace WebAgentManagerApp
             {
                 if (string.IsNullOrWhiteSpace(txtName.Text))
                 {
-                    MessageBox.Show("Debes ingresar un nombre para el cliente.", "Campo requerido", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    AppleDialog.ShowWarning(dlg, "Debes ingresar un nombre para el cliente.", "Campo requerido");
                     return;
                 }
 

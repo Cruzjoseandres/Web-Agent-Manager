@@ -18,8 +18,16 @@ namespace WebAgentManagerApp
 
     public sealed class AppleDialog : Window
     {
+        private bool choseAlternative;
+
         public AppleDialog(Window owner, string title, string message, AppleDialogKind kind,
             string primaryText, string secondaryText = null, bool isPrimaryDestructive = false)
+            : this(owner, title, message, kind, primaryText, secondaryText, isPrimaryDestructive, null)
+        {
+        }
+
+        private AppleDialog(Window owner, string title, string message, AppleDialogKind kind,
+            string primaryText, string secondaryText, bool isPrimaryDestructive, string alternativeText)
         {
             Title = title ?? string.Empty;
             WindowStyle = WindowStyle.None;
@@ -65,6 +73,17 @@ namespace WebAgentManagerApp
                 secondary.Margin = new Thickness(0, 0, 8, 0);
                 secondary.Click += (s, e) => DialogResult = false;
                 buttons.Children.Add(secondary);
+            }
+            if (!string.IsNullOrEmpty(alternativeText))
+            {
+                var alternative = WpfControlHelper.CreateSecondaryButton(alternativeText);
+                alternative.Margin = new Thickness(0, 0, 8, 0);
+                alternative.Click += (s, e) =>
+                {
+                    choseAlternative = true;
+                    DialogResult = true;
+                };
+                buttons.Children.Add(alternative);
             }
             buttons.Children.Add(primary);
 
@@ -175,6 +194,15 @@ namespace WebAgentManagerApp
         {
             var dialog = new AppleDialog(owner, title, message, kind, primaryText, secondaryText, isPrimaryDestructive);
             return dialog.ShowDialog() == true;
+        }
+
+        public static bool? Choose(Window owner, string message, string title, string destructiveText,
+            string alternativeText, string cancelText)
+        {
+            var dialog = new AppleDialog(owner, title, message, AppleDialogKind.Warning,
+                destructiveText, cancelText, true, alternativeText);
+            if (dialog.ShowDialog() != true) return null;
+            return !dialog.choseAlternative;
         }
     }
 }

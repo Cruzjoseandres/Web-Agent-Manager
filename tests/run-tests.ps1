@@ -5,7 +5,7 @@ $frameworkDirectory = [System.Runtime.InteropServices.RuntimeEnvironment]::GetRu
 $compiler = Join-Path $frameworkDirectory "csc.exe"
 $wpfDirectory = Join-Path $frameworkDirectory "WPF"
 $srcDir = Join-Path $root "src-cs"
-$tests = @("UiPresentationHelperTests.cs", "PortProtectionServiceTests.cs", "UpdateServiceTests.cs") |
+$tests = @("UiPresentationHelperTests.cs", "PortProtectionServiceTests.cs", "UpdateServiceTests.cs", "AppleDialogTests.cs") |
     ForEach-Object { Join-Path $PSScriptRoot $_ }
 $testExecutable = Join-Path ([System.IO.Path]::GetTempPath()) ("WebAgentManager.UiTests." + [Guid]::NewGuid().ToString("N") + ".exe")
 

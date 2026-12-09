@@ -41,6 +41,7 @@ namespace WebAgentManagerApp.Tests
 
             PortProtectionServiceTests.RunAll(Run);
             UpdateServiceTests.RunAll(Run);
+            Run("Aplica diálogos y chips Apple en modo claro y oscuro", AppleDialogTests.Run);
             Console.WriteLine(passed + " pruebas superadas de " + (passed + failures) + ".");
 
             if (failures == 0)
