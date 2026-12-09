@@ -31,6 +31,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
+ChangesAssociations=yes
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
@@ -43,9 +44,11 @@ Name: "desktopicon"; Description: "Crear acceso directo en el Escritorio"; Group
 Type: filesandordirs; Name: "{app}\src"
 Type: files; Name: "{app}\Abrir WebAgent Manager.bat"
 Type: files; Name: "{app}\Iniciar.vbs"
+Type: files; Name: "{app}\app-*.ico"
 
 [Files]
 Source: "WebAgentManager.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "app.ico"; DestDir: "{app}"; DestName: "app-{#AppVersion}.ico"; Flags: ignoreversion
 Source: "tools\7z.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "tools\7z.dll"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "config\clientes.json"; DestDir: "{app}\config"; Flags: onlyifdoesntexist skipifsourcedoesntexist
@@ -58,11 +61,12 @@ Source: "versions\*"; DestDir: "{app}\versions"; Flags: ignoreversion recursesub
 Root: HKCU; Subkey: "Software\Classes\web-agent"; Flags: uninsdeletekey
 
 [Icons]
-Name: "{group}\WebAgent Manager"; Filename: "{app}\WebAgentManager.exe"
+Name: "{group}\WebAgent Manager"; Filename: "{app}\WebAgentManager.exe"; IconFilename: "{app}\app-{#AppVersion}.ico"
 Name: "{group}\Desinstalar WebAgent Manager"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\WebAgent Manager"; Filename: "{app}\WebAgentManager.exe"; Tasks: desktopicon
+Name: "{autodesktop}\WebAgent Manager"; Filename: "{app}\WebAgentManager.exe"; IconFilename: "{app}\app-{#AppVersion}.ico"; Tasks: desktopicon
 
 [Run]
+Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden skipifdoesntexist
 Filename: "{app}\WebAgentManager.exe"; Description: "Abrir TOTVS WebAgent Manager al finalizar"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\WebAgentManager.exe"; Flags: nowait skipifnotsilent
 
