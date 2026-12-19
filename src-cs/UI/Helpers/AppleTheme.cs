@@ -35,6 +35,7 @@ namespace WebAgentManagerApp
         private static readonly ThemeBrush SuccessTextColors = new ThemeBrush("#1E8E3E", "#32D74B");
         private static readonly ThemeBrush WarningAmberColors = new ThemeBrush("#FF9500", "#FF9F0A");
         private static readonly ThemeBrush DestructiveRedColors = new ThemeBrush("#FF3B30", "#FF453A");
+        private static readonly ThemeBrush DestructiveRedHoverColors = new ThemeBrush("#D72E25", "#FF6961");
         private static readonly ThemeBrush PrimaryTextColors = new ThemeBrush("#1D1D1F", "#F5F5F7");
         private static readonly ThemeBrush SecondaryTextColors = new ThemeBrush("#6E6E73", "#AEAEB2");
         private static readonly ThemeBrush TertiaryTextColors = new ThemeBrush("#86868B", "#8E8E93");
@@ -61,6 +62,8 @@ namespace WebAgentManagerApp
         public static Brush SuccessText { get { return SuccessTextColors.Active; } }
         public static Brush WarningAmber { get { return WarningAmberColors.Active; } }
         public static Brush DestructiveRed { get { return DestructiveRedColors.Active; } }
+        public static Brush DestructiveRedHover { get { return DestructiveRedHoverColors.Active; } }
+        public static Brush ActiveRailBrush { get { return SuccessGreenColors.Active; } }
         public static Brush PrimaryText { get { return PrimaryTextColors.Active; } }
         public static Brush SecondaryText { get { return SecondaryTextColors.Active; } }
         public static Brush TertiaryText { get { return TertiaryTextColors.Active; } }

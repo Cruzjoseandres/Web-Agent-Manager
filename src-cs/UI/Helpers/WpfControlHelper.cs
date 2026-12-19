@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
@@ -11,6 +12,78 @@ namespace WebAgentManagerApp
 {
     public static class WpfControlHelper
     {
+        private sealed class ButtonAccent
+        {
+            public Brush Background;
+            public Brush HoverBackground;
+            public Brush AnimatedBackground;
+        }
+
+        private static readonly DependencyProperty ButtonAccentProperty = DependencyProperty.RegisterAttached(
+            "ButtonAccent", typeof(ButtonAccent), typeof(WpfControlHelper));
+
+        public static void ApplyPrimaryButtonAccent(Button button, Brush background, Brush hoverBackground, Brush foreground = null)
+        {
+            if (button == null) throw new ArgumentNullException("button");
+            if (background == null) throw new ArgumentNullException("background");
+            if (hoverBackground == null) throw new ArgumentNullException("hoverBackground");
+
+            var accent = (ButtonAccent)button.GetValue(ButtonAccentProperty);
+            if (accent == null)
+            {
+                accent = new ButtonAccent();
+                button.SetValue(ButtonAccentProperty, accent);
+                button.MouseEnter += (s, e) => UpdateButtonHover(button, true);
+                button.MouseLeave += (s, e) => UpdateButtonHover(button, false);
+            }
+            accent.Background = background;
+            accent.HoverBackground = hoverBackground;
+            button.Background = background;
+            button.Foreground = foreground ?? Brushes.White;
+            if (button.IsMouseOver) UpdateButtonHover(button, true);
+        }
+
+        public static void SetButtonActionState(Button button, bool isRunning, string label, string iconName)
+        {
+            ApplyPrimaryButtonAccent(button, isRunning ? AppleTheme.DestructiveRed : AppleTheme.SystemBlue,
+                isRunning ? AppleTheme.DestructiveRedHover : AppleTheme.BlueHover);
+            SetButtonContent(button, label, iconName);
+        }
+
+        private static void UpdateButtonHover(Button button, bool hovered)
+        {
+            var accent = (ButtonAccent)button.GetValue(ButtonAccentProperty);
+            // Preserve direct Background changes made by existing callers between hovers.
+            if (hovered && button.Background != accent.AnimatedBackground)
+                accent.Background = button.Background;
+            var current = button.Background as SolidColorBrush;
+            var target = (hovered ? accent.HoverBackground : accent.Background) as SolidColorBrush;
+            if (current == null || target == null)
+            {
+                button.SetCurrentValue(Control.BackgroundProperty, hovered ? accent.HoverBackground : accent.Background);
+                return;
+            }
+            var animated = current.CloneCurrentValue();
+            accent.AnimatedBackground = animated;
+            button.SetCurrentValue(Control.BackgroundProperty, animated);
+            AnimateColor(animated, target.Color);
+        }
+
+        private static void SetButtonContent(Button button, string text, string iconName)
+        {
+            AutomationProperties.SetName(button, text ?? "");
+            button.Content = text;
+            if (string.IsNullOrEmpty(iconName)) return;
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            var icon = AppleTheme.CreateVectorIcon(iconName, 15, button.Foreground);
+            icon.SetBinding(System.Windows.Shapes.Shape.StrokeProperty, new Binding("Foreground") { Source = button });
+            row.Children.Add(icon);
+            if (!string.IsNullOrEmpty(text))
+                row.Children.Add(new TextBlock { Text = text, Margin = new Thickness(7, 0, 0, 0) });
+            button.Content = row;
+        }
+
         public static Button CreateStyledButton(string text, string hexColor, bool isPrimary)
         {
             Brush accent = AppleTheme.BrushFromHex(hexColor);
@@ -88,17 +161,7 @@ namespace WebAgentManagerApp
                 SnapsToDevicePixels = true
             };
 
-            if (!string.IsNullOrEmpty(iconName))
-            {
-                var row = new StackPanel { Orientation = Orientation.Horizontal };
-                row.Children.Add(AppleTheme.CreateVectorIcon(iconName, 15, foreground));
-                if (!string.IsNullOrEmpty(text))
-                {
-                    row.Children.Add(new TextBlock { Text = text, Margin = new Thickness(7, 0, 0, 0) });
-                    AutomationProperties.SetName(button, text);
-                }
-                button.Content = row;
-            }
+            SetButtonContent(button, text, iconName);
 
             var surface = CreateControlSurface();
             var content = new FrameworkElementFactory(typeof(ContentPresenter));
@@ -110,33 +173,7 @@ namespace WebAgentManagerApp
             AddControlStates(template);
             button.Template = template;
 
-            // A private brush allows hover to animate independently for each button.
-            SolidColorBrush animatedBackground = null;
-            Color restColor = Colors.Transparent;
-            Action<bool> setHovered = entered =>
-            {
-                if (entered)
-                {
-                    if (animatedBackground == null || button.Background != animatedBackground)
-                    {
-                        var current = button.Background as SolidColorBrush;
-                        if (current == null) return;
-                        restColor = current.Color;
-                        animatedBackground = current.CloneCurrentValue();
-                        button.SetCurrentValue(Control.BackgroundProperty, animatedBackground);
-                    }
-                    Color hoverColor = ((SolidColorBrush)hover).Color;
-                    if (restColor != ((SolidColorBrush)background).Color && background != Brushes.Transparent)
-                        hoverColor = Color.FromArgb(restColor.A, (byte)(restColor.R * 0.84), (byte)(restColor.G * 0.84), (byte)(restColor.B * 0.84));
-                    AnimateColor(animatedBackground, hoverColor);
-                }
-                else if (animatedBackground != null)
-                {
-                    AnimateColor(animatedBackground, restColor);
-                }
-            };
-            button.MouseEnter += (s, e) => setHovered(true);
-            button.MouseLeave += (s, e) => setHovered(false);
+            ApplyPrimaryButtonAccent(button, background, hover, foreground);
             button.PreviewMouseLeftButtonDown += (s, e) => SetScale(scale, 0.98);
             button.PreviewMouseLeftButtonUp += (s, e) => SetScale(scale, 1);
             button.MouseLeave += (s, e) => SetScale(scale, 1);
@@ -202,6 +239,10 @@ namespace WebAgentManagerApp
                 var empty = new Trigger { Property = TextBox.TextProperty, Value = "" };
                 empty.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "Placeholder"));
                 template.Triggers.Add(empty);
+                // Later triggers take precedence while the empty editor has focus.
+                var focused = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
+                focused.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Collapsed, "Placeholder"));
+                template.Triggers.Add(focused);
             }
             box.Template = template;
             return box;
