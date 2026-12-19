@@ -2,7 +2,7 @@
 ; Uso recomendado: .\build-installer.ps1 [-IncludeVersions]
 
 #ifndef AppVersion
-  #define AppVersion "1.0.3"
+  #define AppVersion "1.0.4"
 #endif
 
 #ifndef OutputBaseName
