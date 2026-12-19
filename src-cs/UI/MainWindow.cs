@@ -39,11 +39,21 @@ namespace WebAgentManagerApp
             public Border StatusPill;
             public TextBlock StatusTxt;
             public Button ActionBtn;
+            public Border ActiveRail;
             public bool LastRunning;
             public int EnvPort;
         }
 
         private readonly List<EnvVisualBinding> envBindings = new List<EnvVisualBinding>();
+        private class ClientHeaderBinding
+        {
+            public ClientItem Client;
+            public Border StatusPill;
+            public TextBlock StatusText;
+            public string Summary;
+        }
+
+        private readonly List<ClientHeaderBinding> clientHeaderBindings = new List<ClientHeaderBinding>();
         private readonly HashSet<int> startingPorts = new HashSet<int>();
         private bool isUpdatingLiveStatus = false;
         private bool isRepairingPorts;
@@ -52,6 +62,7 @@ namespace WebAgentManagerApp
         private Border statusIconCircle;
         private Button updateButton;
         private UpdateReleaseInfo availableUpdate;
+        private string promptedUpdateTag;
         private string updateProgressLabel;
         private string updateProgressIcon;
         private TextBlock txtActiveBadge;
@@ -61,6 +72,7 @@ namespace WebAgentManagerApp
         private TextBlock txtToast;
         private TextBox txtSearch;
         private TextBlock txtSearchSummary;
+        private Button btnToggleAllClients;
 
         public MainWindow()
         {
@@ -279,6 +291,8 @@ namespace WebAgentManagerApp
                 BorderThickness = new Thickness(1)
             };
             Grid searchGrid = new Grid();
+            searchGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            searchGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -319,10 +333,34 @@ namespace WebAgentManagerApp
                 FontSize = 12,
                 Foreground = AppleTheme.SecondaryText,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(12, 0, 0, 0)
+                Margin = new Thickness(0)
             };
-            Grid.SetColumn(txtSearchSummary, 3);
-            searchGrid.Children.Add(txtSearchSummary);
+            StackPanel searchSummaryPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 6, 0, 0)
+            };
+            searchSummaryPanel.Children.Add(txtSearchSummary);
+            btnToggleAllClients = WpfControlHelper.CreateGhostButton("Colapsar todo", "chevron-down");
+            btnToggleAllClients.Margin = new Thickness(8, 0, 0, 0);
+            btnToggleAllClients.Padding = new Thickness(8, 5, 8, 5);
+            btnToggleAllClients.FontSize = 11;
+            btnToggleAllClients.Click += (s, e) =>
+            {
+                var visibleClients = GetVisibleClients();
+                bool expand = visibleClients.All(c => collapsedClientKeys.Contains(GetClientKey(c)));
+                foreach (var client in visibleClients)
+                {
+                    if (expand) collapsedClientKeys.Remove(GetClientKey(client));
+                    else collapsedClientKeys.Add(GetClientKey(client));
+                }
+                RefreshUI(false);
+            };
+            searchSummaryPanel.Children.Add(btnToggleAllClients);
+            Grid.SetRow(searchSummaryPanel, 1);
+            Grid.SetColumn(searchSummaryPanel, 1);
+            Grid.SetColumnSpan(searchSummaryPanel, 3);
+            searchGrid.Children.Add(searchSummaryPanel);
 
             txtSearch.TextChanged += (s, e) =>
             {
@@ -513,7 +551,18 @@ namespace WebAgentManagerApp
                     }
                 }
                 else if (release.IsUpdateAvailable)
+                {
                     availableUpdate = release;
+                    ResetUpdateButton();
+                    if (!manual && !string.Equals(promptedUpdateTag, release.TagName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        promptedUpdateTag = release.TagName;
+                        if (AppleDialog.Confirm(this, "Hay una nueva versión disponible (" + release.TagName
+                            + ") de TOTVS WebAgent Manager.\n\n¿Deseas actualizar ahora? Tu configuración y versiones de WebAgent se conservarán intactas.",
+                            "Actualización disponible", "Actualizar ahora", "Más tarde", AppleDialogKind.Question, false))
+                            await InstallUpdateAsync(release);
+                    }
+                }
                 else if (manual)
                     ShowToast("Ya tienes la versión más reciente.");
             }
@@ -538,6 +587,11 @@ namespace WebAgentManagerApp
                 "Actualizar WebAgent Manager", "Actualizar ahora", "Más tarde", AppleDialogKind.Question, false))
                 return;
 
+            await InstallUpdateAsync(release);
+        }
+
+        private async Task InstallUpdateAsync(UpdateReleaseInfo release)
+        {
             SetUpdateProgress("Descargando…", "download");
             IProgress<int> progress = new Progress<int>(percentage =>
             {
@@ -980,6 +1034,7 @@ namespace WebAgentManagerApp
                 }
                 if (result.CanBindAfterRepair)
                 {
+                    AppleDialog.ShowSuccess(this, result.Message, "Puerto " + port + " reparado");
                     ShowToast("Puerto " + port + " liberado. Reintentando el inicio…");
                     return true;
                 }
@@ -1110,6 +1165,7 @@ namespace WebAgentManagerApp
                 int envPort = b.EnvPort;
                 PortProcessHelper.PortOwnerInfo po = (envPort > 0) ? activePorts.FirstOrDefault(p => p.Port == envPort) : null;
                 bool isRunning = (po != null);
+                b.ActiveRail.Background = isRunning ? AppleTheme.ActiveRailBrush : Brushes.Transparent;
                 if (b.LastRunning != isRunning)
                 {
                     b.LastRunning = isRunning;
@@ -1140,12 +1196,56 @@ namespace WebAgentManagerApp
 
                 }
             }
+            foreach (var header in clientHeaderBindings) UpdateClientHeader(header, activePorts);
         }
 
         private static void SetEnvironmentAction(Button button, bool running)
         {
             button.Tag = running ? "STOP" : "START";
-            SetButtonLabel(button, running ? "Detener" : "Iniciar", running ? "stop" : "play");
+            WpfControlHelper.SetButtonActionState(button, running, running ? "Detener" : "Iniciar", running ? "stop" : "play");
+        }
+
+        private static string GetClientKey(ClientItem client)
+        {
+            return !string.IsNullOrWhiteSpace(client.Id) ? client.Id : "name:" + client.Name;
+        }
+
+        private List<ClientItem> GetVisibleClients()
+        {
+            string search = txtSearch != null ? txtSearch.Text.Trim() : "";
+            return clients.Where(c => !string.IsNullOrWhiteSpace(c.Name)
+                && UiPresentationHelper.ClientMatchesSearch(c, search)).ToList();
+        }
+
+        private void UpdateToggleAllClients()
+        {
+            if (btnToggleAllClients == null) return;
+            var visible = GetVisibleClients();
+            bool expand = visible.Count > 0 && visible.All(c => collapsedClientKeys.Contains(GetClientKey(c)));
+            SetButtonLabel(btnToggleAllClients, expand ? "Expandir todo" : "Colapsar todo",
+                expand ? "chevron-right" : "chevron-down");
+            btnToggleAllClients.IsEnabled = visible.Count > 0 && string.IsNullOrWhiteSpace(txtSearch.Text);
+            btnToggleAllClients.ToolTip = "Muestra u oculta los ambientes de todos los clientes visibles. Los resultados permanecen visibles durante la búsqueda.";
+        }
+
+        private static int GetEnvironmentPort(EnvironmentItem env)
+        {
+            int port;
+            int.TryParse(env.AgentPort, out port);
+            if (port <= 0) int.TryParse(SmartRouter.PredictWebAgentPort(env.ServerIp), out port);
+            return port;
+        }
+
+        private static void UpdateClientHeader(ClientHeaderBinding binding, List<PortProcessHelper.PortOwnerInfo> activePorts)
+        {
+            int active = binding.Client.Environments == null ? 0 : binding.Client.Environments.Count(env =>
+            {
+                int port = GetEnvironmentPort(env);
+                return port > 0 && activePorts.Any(p => p.Port == port);
+            });
+            binding.StatusText.Text = (active > 0 ? active + (active == 1 ? " activo · " : " activos · ") : "") + binding.Summary;
+            binding.StatusPill.Background = active > 0 ? AppleTheme.SuccessTintBackground : Brushes.Transparent;
+            binding.StatusText.Foreground = active > 0 ? AppleTheme.SuccessStatusText : AppleTheme.SecondaryText;
         }
 
         private void RefreshUI(bool refreshActivePorts = true)
@@ -1158,6 +1258,8 @@ namespace WebAgentManagerApp
             UpdateStatusBannerWithPorts(activePorts);
             cardsPanel.Children.Clear();
             envBindings.Clear();
+            clientHeaderBindings.Clear();
+            UpdateToggleAllClients();
 
             string searchText = txtSearch != null ? txtSearch.Text.Trim() : "";
 
@@ -1206,7 +1308,7 @@ namespace WebAgentManagerApp
                 List<EnvironmentItem> visibleEnvironments = UiPresentationHelper.GetVisibleEnvironments(cli, searchText);
                 visibleClientCount++;
                 visibleEnvironmentCount += visibleEnvironments.Count;
-                string clientKey = !string.IsNullOrWhiteSpace(cli.Id) ? cli.Id : "name:" + cli.Name;
+                string clientKey = GetClientKey(cli);
                 bool isCollapsed = collapsedClientKeys.Contains(clientKey);
                 bool showEnvironments = UiPresentationHelper.ShouldShowEnvironments(isCollapsed, searchText);
 
@@ -1229,21 +1331,37 @@ namespace WebAgentManagerApp
                 };
                 titleStack.Children.Add(WithIcon("building", nameTxt, AppleTheme.SystemBlue));
 
-                string descPart = !string.IsNullOrWhiteSpace(cli.Description) ? cli.Description + "  \u2022  " : "";
                 int countEnv = cli.Environments != null ? cli.Environments.Count : 0;
-                string environmentSummary = countEnv + " ambiente(s) registrado(s)";
+                string environmentSummary = countEnv + (countEnv == 1 ? " ambiente" : " ambientes");
                 if (!string.IsNullOrWhiteSpace(searchText) && visibleEnvironments.Count != countEnv)
                 {
                     environmentSummary = visibleEnvironments.Count + " coincidencia(s) de " + countEnv + " ambiente(s)";
                 }
                 TextBlock subTxt = new TextBlock
                 {
-                    Text = descPart + environmentSummary,
+                    Text = cli.Description ?? "",
                     FontSize = 12,
                     Foreground = AppleTheme.SecondaryText,
                     Margin = new Thickness(0, 2, 0, 0)
                 };
-                titleStack.Children.Add(subTxt);
+                if (!string.IsNullOrWhiteSpace(cli.Description)) titleStack.Children.Add(subTxt);
+                TextBlock headerStatusText = new TextBlock { FontSize = 12 };
+                Border headerStatusPill = new Border
+                {
+                    CornerRadius = new CornerRadius(AppleTheme.BadgeRadius),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Margin = new Thickness(0, 3, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Child = headerStatusText
+                };
+                var headerBinding = new ClientHeaderBinding
+                {
+                    Client = cli, StatusPill = headerStatusPill, StatusText = headerStatusText,
+                    Summary = environmentSummary
+                };
+                clientHeaderBindings.Add(headerBinding);
+                UpdateClientHeader(headerBinding, activePorts);
+                titleStack.Children.Add(headerStatusPill);
                 Grid.SetColumn(titleStack, 0);
                 headerGrid.Children.Add(titleStack);
 
@@ -1270,7 +1388,7 @@ namespace WebAgentManagerApp
                 };
                 clientActions.Children.Add(btnCollapse);
 
-                Button btnAddEnv = WpfControlHelper.CreatePrimaryButton("Agregar Ambiente", "plus");
+                Button btnAddEnv = WpfControlHelper.CreateSecondaryButton("Agregar Ambiente", "plus");
                 btnAddEnv.Margin = new Thickness(0, 0, 8, 0);
                 btnAddEnv.Click += (s, e) => OpenEnvironmentDialog(curCli, null);
                 clientActions.Children.Add(btnAddEnv);
@@ -1328,13 +1446,7 @@ namespace WebAgentManagerApp
                 {
                     foreach (var env in visibleEnvironments)
                     {
-                        int envPort = 0;
-                        int.TryParse(env.AgentPort, out envPort);
-                        if (envPort <= 0)
-                        {
-                            string pred = SmartRouter.PredictWebAgentPort(env.ServerIp);
-                            int.TryParse(pred, out envPort);
-                        }
+                        int envPort = GetEnvironmentPort(env);
 
                         PortProcessHelper.PortOwnerInfo po = (envPort > 0) ? activePorts.FirstOrDefault(p => p.Port == envPort) : null;
                         bool isRunning = (po != null);
@@ -1345,8 +1457,17 @@ namespace WebAgentManagerApp
                         envCard.Effect = null;
                         envCard.BorderThickness = new Thickness(0);
                         envCard.Margin = new Thickness(0, 0, 0, 8);
+                        envGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                         envGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                         envGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        Border activeRail = new Border
+                        {
+                            Width = 3,
+                            CornerRadius = new CornerRadius(2),
+                            Margin = new Thickness(0, 2, 10, 2),
+                            Background = isRunning ? AppleTheme.ActiveRailBrush : Brushes.Transparent
+                        };
+                        envGrid.Children.Add(activeRail);
 
                         StackPanel envInfo = new StackPanel();
 
@@ -1463,7 +1584,7 @@ namespace WebAgentManagerApp
                         r3.Children.Add(statusPill);
                         envInfo.Children.Add(r3);
 
-                        Grid.SetColumn(envInfo, 0);
+                        Grid.SetColumn(envInfo, 1);
                         envGrid.Children.Add(envInfo);
 
                         // Columna de Acciones del Ambiente
@@ -1502,7 +1623,7 @@ namespace WebAgentManagerApp
                         };
                         envActions.Children.Add(btnDelEnv);
 
-                        Grid.SetColumn(envActions, 1);
+                        Grid.SetColumn(envActions, 2);
                         envGrid.Children.Add(envActions);
 
                         envsPanel.Children.Add(envCard);
@@ -1516,6 +1637,7 @@ namespace WebAgentManagerApp
                             StatusPill = statusPill,
                             StatusTxt = statusTxt,
                             ActionBtn = btnToggle,
+                            ActiveRail = activeRail,
                             LastRunning = isRunning,
                             EnvPort = envPort
                         });

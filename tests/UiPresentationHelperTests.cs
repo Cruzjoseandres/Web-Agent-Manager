@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -38,6 +39,7 @@ namespace WebAgentManagerApp.Tests
             Run("Alterna la paleta de AppleTheme y crea los iconos de tema", TestThemePalette);
             Run("Persiste la preferencia de tema", TestThemePreference);
             Run("Aplica las plantillas WPF en modo claro y oscuro", TestThemeControlTemplates);
+            Run("Actualiza el estado del cliente sin depender de filas expandidas", TestClientHeaderLiveStatus);
 
             PortProtectionServiceTests.RunAll(Run);
             UpdateServiceTests.RunAll(Run);
@@ -51,6 +53,48 @@ namespace WebAgentManagerApp.Tests
 
             Console.Error.WriteLine("ERROR: " + failures + " prueba(s) fallaron.");
             return 1;
+        }
+
+        private static void TestClientHeaderLiveStatus()
+        {
+            bool previousTheme = AppleTheme.IsDarkMode;
+            try
+            {
+                foreach (bool dark in new[] { false, true })
+                {
+                    AppleTheme.SetDarkMode(dark);
+                    var client = new ClientItem();
+                    client.Environments.Add(new EnvironmentItem { AgentPort = "47141" });
+                    client.Environments.Add(new EnvironmentItem { AgentPort = "47142" });
+                    var text = new TextBlock();
+                    var pill = new Border { Child = text };
+                    Type bindingType = typeof(MainWindow).GetNestedType("ClientHeaderBinding", BindingFlags.NonPublic);
+                    object binding = Activator.CreateInstance(bindingType, true);
+                    bindingType.GetField("Client").SetValue(binding, client);
+                    bindingType.GetField("StatusText").SetValue(binding, text);
+                    bindingType.GetField("StatusPill").SetValue(binding, pill);
+                    bindingType.GetField("Summary").SetValue(binding, "2 ambientes");
+                    MethodInfo update = typeof(MainWindow).GetMethod("UpdateClientHeader", BindingFlags.NonPublic | BindingFlags.Static);
+                    var ports = new List<PortProcessHelper.PortOwnerInfo>();
+                    update.Invoke(null, new object[] { binding, ports });
+                    AssertEqual("2 ambientes", text.Text);
+                    AssertEqual(Brushes.Transparent, pill.Background);
+                    ports.Add(new PortProcessHelper.PortOwnerInfo { Port = 47141 });
+                    update.Invoke(null, new object[] { binding, ports });
+                    AssertEqual("1 activo · 2 ambientes", text.Text);
+                    AssertEqual(AppleTheme.SuccessTintBackground, pill.Background);
+                    AssertEqual(AppleTheme.SuccessStatusText, text.Foreground);
+                    ports.Add(new PortProcessHelper.PortOwnerInfo { Port = 47142 });
+                    update.Invoke(null, new object[] { binding, ports });
+                    AssertEqual("2 activos · 2 ambientes", text.Text);
+                    ports.Clear();
+                    update.Invoke(null, new object[] { binding, ports });
+                    AssertEqual("2 ambientes", text.Text);
+                    AssertEqual(AppleTheme.SecondaryText, text.Foreground);
+                    AssertEqual(Brushes.Transparent, pill.Background);
+                }
+            }
+            finally { AppleTheme.SetDarkMode(previousTheme); }
         }
 
         private static void TestThemePalette()
