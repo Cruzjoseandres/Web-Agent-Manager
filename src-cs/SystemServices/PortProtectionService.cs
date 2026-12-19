@@ -17,15 +17,16 @@ namespace WebAgentManagerApp
         public int SocketErrorCode { get; internal set; }
         public IList<int> ProtectedPorts { get; internal set; }
         public bool ConfiguredDynamicRange { get; internal set; }
+        public int DynamicRangeStart { get; internal set; }
+        public int DynamicRangeCount { get; internal set; }
+        public IList<PortProcessHelper.ActivePortConnectionInfo> BlockingConnections { get; internal set; }
         public IList<string> Commands { get; internal set; }
         public string Message { get; internal set; }
     }
 
     public static class PortProtectionService
     {
-        private const int DynamicRangeStart = 55000;
-        private const string SetDynamicRange =
-            "netsh int ipv4 set dynamicportrange protocol=tcp startport=55000 numberofports=10000 store=persistent";
+        private const string SetDynamicRangePrefix = "netsh int ipv4 set dynamicportrange protocol=tcp startport=";
         private const string AddExclusion = "netsh int ipv4 add excludedportrange protocol=tcp startport=";
         private const string ExclusionSuffix = " numberofports=1 store=persistent";
         private const string StopWinNat = "net stop winnat";
@@ -68,17 +69,69 @@ namespace WebAgentManagerApp
 
         public static bool ShouldConfigureDynamicPortRange(IEnumerable<int> protectedPorts)
         {
-            foreach (int port in protectedPorts)
+            int startPort;
+            int numberOfPorts;
+            return ComputeDynamicPortRange(protectedPorts, out startPort, out numberOfPorts);
+        }
+
+        public static bool ComputeDynamicPortRange(IEnumerable<int> protectedPorts, out int startPort, out int numberOfPorts)
+        {
+            int maxPort = 0;
+            foreach (int port in protectedPorts ?? new int[0])
+                maxPort = Math.Max(maxPort, port);
+            startPort = 0;
+            numberOfPorts = 0;
+            if (maxPort >= 65000) return false;
+            startPort = maxPort < 55000 ? 55000 : ((maxPort / 1000) + 1) * 1000;
+            numberOfPorts = Math.Min(10000, 65535 - startPort + 1);
+            return startPort <= 65000 && numberOfPorts >= 256;
+        }
+
+        public static ISet<int> ParseExistingManagedExcludedPorts(string netshOutput)
+        {
+            var ports = new HashSet<int>();
+            foreach (string line in (netshOutput ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                if (port >= DynamicRangeStart)
-                    return false;
+                Match match = Regex.Match(line, @"^\s*(\d+)\s+(\d+)\s+\*\s*$");
+                int first;
+                int last;
+                if (!match.Success || !TryParsePort(match.Groups[1].Value, out first)
+                    || !TryParsePort(match.Groups[2].Value, out last) || first > last) continue;
+                for (int port = first; port <= last; port++) ports.Add(port);
             }
-            return true;
+            return ports;
+        }
+
+        public static ISet<int> GetExistingManagedExcludedPorts()
+        {
+            try
+            {
+                using (var process = Process.Start(new ProcessStartInfo
+                {
+                    FileName = Path.Combine(Environment.SystemDirectory, "netsh.exe"),
+                    Arguments = "int ipv4 show excludedportrange protocol=tcp",
+                    RedirectStandardOutput = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }))
+                {
+                    if (process == null) return new HashSet<int>();
+                    string output = process.StandardOutput.ReadToEnd();
+                    process.WaitForExit();
+                    return process.ExitCode == 0 ? ParseExistingManagedExcludedPorts(output) : new HashSet<int>();
+                }
+            }
+            catch { return new HashSet<int>(); }
         }
 
         public static IList<string> BuildProtectionCommands(int failedPort, IEnumerable<ClientItem> clients)
         {
-            return BuildProtectionCommands(CollectProtectedPorts(failedPort, clients));
+            return BuildProtectionCommands(failedPort, clients, null);
+        }
+
+        public static IList<string> BuildProtectionCommands(int failedPort, IEnumerable<ClientItem> clients, ISet<int> alreadyExcludedPorts)
+        {
+            return BuildProtectionCommands(CollectProtectedPorts(failedPort, clients), alreadyExcludedPorts);
         }
 
         public static string BuildElevatedCommandArguments(IList<string> commands)
@@ -112,22 +165,35 @@ namespace WebAgentManagerApp
                 && port >= 1 && port <= 65535;
         }
 
-        private static IList<string> BuildProtectionCommands(IList<int> ports)
+        private static IList<string> BuildProtectionCommands(IList<int> ports, ISet<int> alreadyExcludedPorts)
         {
             var commands = new List<string> { StopWinNat };
+            int startPort;
+            int numberOfPorts;
+            if (ComputeDynamicPortRange(ports, out startPort, out numberOfPorts))
+                commands.Add(SetDynamicRangePrefix + startPort.ToString(CultureInfo.InvariantCulture)
+                    + " numberofports=" + numberOfPorts.ToString(CultureInfo.InvariantCulture) + " store=persistent");
             foreach (int port in ports)
-                commands.Add(AddExclusion + port.ToString(CultureInfo.InvariantCulture) + ExclusionSuffix);
+                if (alreadyExcludedPorts == null || !alreadyExcludedPorts.Contains(port))
+                    commands.Add(AddExclusion + port.ToString(CultureInfo.InvariantCulture) + ExclusionSuffix);
 
-            if (ShouldConfigureDynamicPortRange(ports))
-                commands.Add(SetDynamicRange);
             commands.Add(StartWinNat);
             return commands.AsReadOnly();
         }
 
         private static bool IsProtectionCommand(string command)
         {
-            if (command == StopWinNat || command == StartWinNat || command == SetDynamicRange)
+            if (command == StopWinNat || command == StartWinNat)
                 return true;
+            if (command != null && command.StartsWith(SetDynamicRangePrefix, StringComparison.Ordinal))
+            {
+                Match match = Regex.Match(command, @"\Anetsh int ipv4 set dynamicportrange protocol=tcp startport=([0-9]+) numberofports=([0-9]+) store=persistent\z");
+                int start;
+                int count;
+                return match.Success && int.TryParse(match.Groups[1].Value, out start)
+                    && int.TryParse(match.Groups[2].Value, out count)
+                    && start >= 1025 && start <= 65279 && count >= 256 && count <= 65536 - start;
+            }
             if (command == null || command.Length <= AddExclusion.Length + ExclusionSuffix.Length
                 || !command.StartsWith(AddExclusion, StringComparison.Ordinal)
                 || !command.EndsWith(ExclusionSuffix, StringComparison.Ordinal))
@@ -145,6 +211,7 @@ namespace WebAgentManagerApp
             var result = new PortProtectionResult
             {
                 ProtectedPorts = ports,
+                BlockingConnections = new List<PortProcessHelper.ActivePortConnectionInfo>().AsReadOnly(),
                 Commands = new List<string>().AsReadOnly()
             };
             if (failedPort < 1 || failedPort > 65535)
@@ -153,9 +220,14 @@ namespace WebAgentManagerApp
                 return result;
             }
 
-            result.Commands = BuildProtectionCommands(ports);
             lock (RepairLock)
             {
+                result.Commands = BuildProtectionCommands(ports, GetExistingManagedExcludedPorts());
+                int rangeStart;
+                int rangeCount;
+                bool hasDynamicRange = ComputeDynamicPortRange(ports, out rangeStart, out rangeCount);
+                result.DynamicRangeStart = rangeStart;
+                result.DynamicRangeCount = rangeCount;
                 int exitCode;
                 try
                 {
@@ -184,15 +256,27 @@ namespace WebAgentManagerApp
                 result.CanBindAfterRepair = PortProcessHelper.CanBindLocalPort(failedPort, out socketErrorCode);
                 result.SocketErrorCode = socketErrorCode;
                 bool scriptCompleted = exitCode >= RepairExitCodeBase && exitCode <= RepairExitCodeBase + 3;
-                result.ConfiguredDynamicRange = scriptCompleted && ShouldConfigureDynamicPortRange(ports)
+                result.ConfiguredDynamicRange = scriptCompleted && hasDynamicRange
                     && (exitCode & DynamicRangeFailure) == 0;
-                result.Success = exitCode == RepairExitCodeBase && result.CanBindAfterRepair;
-                if (exitCode != RepairExitCodeBase)
-                    result.Message = "La reparación de puertos no se completó (código " + exitCode + ").";
-                else if (result.CanBindAfterRepair)
+                result.Success = result.CanBindAfterRepair;
+                if (result.CanBindAfterRepair)
                     result.Message = "Se protegieron los puertos y el puerto " + failedPort + " está disponible.";
                 else
+                {
+                    result.BlockingConnections = PortProcessHelper.GetActiveConnectionsOnPort(failedPort).AsReadOnly();
                     result.Message = "El puerto " + failedPort + " sigue sin estar disponible (error " + socketErrorCode + ").";
+                    foreach (var connection in result.BlockingConnections)
+                    {
+                        if (!string.Equals(connection.State, "ESTABLISHED", StringComparison.OrdinalIgnoreCase)) continue;
+                        result.Message = "El proceso " + connection.ProcessName + " (PID " + connection.Pid
+                            + ") mantiene una conexión temporal ESTABLISHED en el puerto " + failedPort + ". "
+                            + (result.ConfiguredDynamicRange
+                                ? "El rango dinámico ya se movió a " + result.DynamicRangeStart + "+ para que no vuelva a ocurrir. "
+                                : "No se pudo confirmar el cambio del rango dinámico. ")
+                            + "Al cerrarse esa conexión o reiniciar, el puerto quedará libre.";
+                        break;
+                    }
+                }
             }
             return result;
         }
@@ -211,7 +295,7 @@ namespace WebAgentManagerApp
             {
                 int separator = command.IndexOf(' ');
                 string executable = command.Substring(0, separator) + ".exe";
-                int failureBit = command == SetDynamicRange ? DynamicRangeFailure : 1;
+                int failureBit = command.StartsWith(SetDynamicRangePrefix, StringComparison.Ordinal) ? DynamicRangeFailure : 1;
                 script.Append("\"%SystemRoot%\\System32\\").Append(executable).Append('"')
                     .Append(command.Substring(separator))
                     .Append(" || set /a \"repairCode=repairCode|").Append(failureBit).AppendLine("\" >nul");

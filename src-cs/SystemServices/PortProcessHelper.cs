@@ -10,6 +10,62 @@ namespace WebAgentManagerApp
 {
     public static class PortProcessHelper
     {
+        public class ActivePortConnectionInfo
+        {
+            public int Port { get; set; }
+            public int Pid { get; set; }
+            public string ProcessName { get; set; }
+            public string State { get; set; }
+            public string RemoteEndpoint { get; set; }
+        }
+
+        public static List<ActivePortConnectionInfo> ParseNetstatPortConnections(string netstatOutput, int port)
+        {
+            var result = new List<ActivePortConnectionInfo>();
+            if (port < 1 || port > 65535 || string.IsNullOrEmpty(netstatOutput)) return result;
+            foreach (string line in netstatOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                Match match = Regex.Match(line, @"^\s*TCP\s+\S+:(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s*$", RegexOptions.IgnoreCase);
+                int localPort;
+                int pid;
+                if (!match.Success || !int.TryParse(match.Groups[1].Value, out localPort)
+                    || localPort != port || !int.TryParse(match.Groups[4].Value, out pid)) continue;
+                result.Add(new ActivePortConnectionInfo
+                {
+                    Port = localPort,
+                    Pid = pid,
+                    ProcessName = "PID " + pid,
+                    RemoteEndpoint = match.Groups[2].Value,
+                    State = match.Groups[3].Value.ToUpperInvariant()
+                });
+            }
+            return result;
+        }
+
+        public static List<ActivePortConnectionInfo> GetActiveConnectionsOnPort(int port)
+        {
+            var result = new List<ActivePortConnectionInfo>();
+            if (port < 1 || port > 65535) return result;
+            try
+            {
+                result = ParseNetstatPortConnections(RunNetstatTcpOutput(), port);
+                foreach (var connection in result)
+                {
+                    try
+                    {
+                        using (var process = Process.GetProcessById(connection.Pid))
+                            connection.ProcessName = process.ProcessName ?? connection.ProcessName;
+                    }
+                    catch (ArgumentException) { }
+                    catch (InvalidOperationException) { }
+                    catch (System.ComponentModel.Win32Exception) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+            catch { }
+            return result;
+        }
+
         public class PortOwnerInfo
         {
             public int Port;

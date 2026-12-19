@@ -12,6 +12,11 @@ namespace WebAgentManagerApp.Tests
             run("CollectsValidPortsFromClientsAndJson", CollectsValidPortsFromClientsAndJson);
             run("BuildsOrderedCommandsBelowDynamicRange", BuildsOrderedCommandsBelowDynamicRange);
             run("OmitsDynamicRangeAtThreshold", OmitsDynamicRangeAtThreshold);
+            run("MovesDynamicRangeBeforeHighPortExclusion", MovesDynamicRangeBeforeHighPortExclusion);
+            run("ComputesDynamicRangeBoundaries", ComputesDynamicRangeBoundaries);
+            run("ParsesManagedExclusionsAndSkipsExistingPorts", ParsesManagedExclusionsAndSkipsExistingPorts);
+            run("ParsesActiveTcpConnections", ParsesActiveTcpConnections);
+            run("ValidatesDynamicRangeCommands", ValidatesDynamicRangeCommands);
             run("RejectsUnexpectedShellCommands", RejectsUnexpectedShellCommands);
             run("RejectsInvalidFailedPortBeforeElevation", RejectsInvalidFailedPortBeforeElevation);
         }
@@ -44,9 +49,9 @@ namespace WebAgentManagerApp.Tests
             string[] expected =
             {
                 "net stop winnat",
+                "netsh int ipv4 set dynamicportrange protocol=tcp startport=55000 numberofports=10000 store=persistent",
                 "netsh int ipv4 add excludedportrange protocol=tcp startport=8080 numberofports=1 store=persistent",
                 "netsh int ipv4 add excludedportrange protocol=tcp startport=54999 numberofports=1 store=persistent",
-                "netsh int ipv4 set dynamicportrange protocol=tcp startport=55000 numberofports=10000 store=persistent",
                 "net start winnat"
             };
             var commands = PortProtectionService.BuildProtectionCommands(8080, new[] { Client("54999,8080") });
@@ -66,6 +71,101 @@ namespace WebAgentManagerApp.Tests
                 "net start winnat"
             };
             AssertSequence(expected, PortProtectionService.BuildProtectionCommands(55000, new[] { Client("65535 8080") }));
+            if (PortProtectionService.BuildProtectionCommands(65000, new ClientItem[0]).Any(c => c.Contains("set dynamicportrange")))
+                throw new InvalidOperationException("No cabe un rango dinámico encima de 65000.");
+        }
+
+        private static void MovesDynamicRangeBeforeHighPortExclusion()
+        {
+            string[] expected =
+            {
+                "net stop winnat",
+                "netsh int ipv4 set dynamicportrange protocol=tcp startport=56000 numberofports=9536 store=persistent",
+                "netsh int ipv4 add excludedportrange protocol=tcp startport=8080 numberofports=1 store=persistent",
+                "netsh int ipv4 add excludedportrange protocol=tcp startport=55141 numberofports=1 store=persistent",
+                "net start winnat"
+            };
+            var commands = PortProtectionService.BuildProtectionCommands(55141, new[] { Client("8080") });
+            AssertSequence(expected, commands);
+            PortProtectionService.BuildElevatedCommandArguments(commands);
+        }
+
+        private static void ComputesDynamicRangeBoundaries()
+        {
+            int[] ports = { 54999, 55000, 55141, 55999, 56000, 64999, 65000, 65535 };
+            int[] starts = { 55000, 56000, 56000, 56000, 57000, 65000, 0, 0 };
+            int[] counts = { 10000, 9536, 9536, 9536, 8536, 536, 0, 0 };
+            for (int i = 0; i < ports.Length; i++)
+            {
+                int start;
+                int count;
+                bool computed = PortProtectionService.ComputeDynamicPortRange(new[] { 8080, ports[i] }, out start, out count);
+                if (computed != (ports[i] < 65000) || start != starts[i] || count != counts[i])
+                    throw new InvalidOperationException("Rango incorrecto para " + ports[i]);
+            }
+        }
+
+        private static void ParsesManagedExclusionsAndSkipsExistingPorts()
+        {
+            string spanish = "Protocolo tcp Intervalos de exclusión de puertos\r\nPuerto inicial Puerto final\r\n"
+                + " 8080 8082 *\r\n 9000 9001\r\n 55141 55141 *\r\n* - Exclusiones de puertos administradas.\r\n";
+            string english = "Protocol tcp Port Exclusion Ranges\nStart Port End Port\n"
+                + " 8080 8082 *\n 9000 9001\n 55141 55141 *\n* - Administered port exclusions.\n";
+            int[] expected = { 8080, 8081, 8082, 55141 };
+            foreach (string output in new[] { spanish, english })
+            {
+                var excluded = PortProtectionService.ParseExistingManagedExcludedPorts(output);
+                AssertSequence(expected, excluded.OrderBy(p => p));
+                var commands = PortProtectionService.BuildProtectionCommands(55141, new[] { Client("8080 8081 8082 9000") }, excluded);
+                AssertSequence(new[]
+                {
+                    "net stop winnat",
+                    "netsh int ipv4 set dynamicportrange protocol=tcp startport=56000 numberofports=9536 store=persistent",
+                    "netsh int ipv4 add excludedportrange protocol=tcp startport=9000 numberofports=1 store=persistent",
+                    "net start winnat"
+                }, commands);
+            }
+            AssertSequence(new int[0], PortProtectionService.ParseExistingManagedExcludedPorts(null));
+            AssertSequence(new int[0], PortProtectionService.ParseExistingManagedExcludedPorts("0 2 *\n65535 65536 *\n9 8 *\n1 2\n999999999999 9 *"));
+        }
+
+        private static void ParsesActiveTcpConnections()
+        {
+            string output = "Active Connections\r\n"
+                + " TCP 192.168.1.2:55141 20.1.2.3:443 ESTABLISHED 4412\r\n"
+                + " TCP 0.0.0.0:55141 0.0.0.0:0 LISTENING 123\r\n"
+                + " TCP [::1]:55141 [::1]:443 TIME_WAIT 0\r\n"
+                + " TCP [::]:55141 [2001:db8::1]:443 CLOSE_WAIT 456\r\n"
+                + " TCP 127.0.0.1:1234 127.0.0.1:55141 ESTABLISHED 789\r\n"
+                + " UDP 0.0.0.0:55141 *:* 4412\r\n"
+                + " TCP 127.0.0.1:55141 remote ESTABLISHED 999999999999\r\n";
+            var connections = PortProcessHelper.ParseNetstatPortConnections(output, 55141);
+            AssertSequence(new[] { "ESTABLISHED", "LISTENING", "TIME_WAIT", "CLOSE_WAIT" }, connections.Select(c => c.State));
+            AssertSequence(new[] { 4412, 123, 0, 456 }, connections.Select(c => c.Pid));
+            if (connections.Any(c => c.Port != 55141) || connections[0].RemoteEndpoint != "20.1.2.3:443")
+                throw new InvalidOperationException("No se extrajeron los extremos TCP correctamente.");
+            if (PortProcessHelper.ParseNetstatPortConnections(null, 55141).Count != 0
+                || PortProcessHelper.ParseNetstatPortConnections(output, 65536).Count != 0)
+                throw new InvalidOperationException("Se aceptó una entrada inválida.");
+        }
+
+        private static void ValidatesDynamicRangeCommands()
+        {
+            string prefix = "netsh int ipv4 set dynamicportrange protocol=tcp startport=";
+            foreach (string range in new[] { "1025 numberofports=256", "56000 numberofports=9536", "65279 numberofports=257" })
+                PortProtectionService.BuildElevatedCommandArguments(new[] { prefix + range + " store=persistent" });
+            foreach (string range in new[] { "1024 numberofports=256", "65280 numberofports=256", "56000 numberofports=255",
+                "56000 numberofports=9537", "56000 numberofports=2147483647", "999999999999 numberofports=256" })
+                AssertRejectedCommand(prefix + range + " store=persistent");
+            AssertRejectedCommand(prefix + "56000 numberofports=9536 store=persistent & echo test");
+            AssertRejectedCommand(prefix + "56000 numberofports=9536 store=persistent\n");
+        }
+
+        private static void AssertRejectedCommand(string command)
+        {
+            try { PortProtectionService.BuildElevatedCommandArguments(new[] { command }); }
+            catch (ArgumentException) { return; }
+            throw new InvalidOperationException("Se aceptó un comando inválido: " + command);
         }
 
         private static void RejectsUnexpectedShellCommands()
