@@ -4,12 +4,85 @@ using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace WebAgentManagerApp
 {
     public static class PortProcessHelper
     {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MIB_TCPROW_OWNER_PID
+        {
+            public uint dwState, dwLocalAddr, dwLocalPort, dwRemoteAddr, dwRemotePort, dwOwningPid;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MIB_TCPROW
+        {
+            public uint dwState, dwLocalAddr, dwLocalPort, dwRemoteAddr, dwRemotePort;
+        }
+
+        [DllImport("iphlpapi.dll", ExactSpelling = true)]
+        private static extern uint GetExtendedTcpTable(IntPtr table, ref int size,
+            [MarshalAs(UnmanagedType.Bool)] bool order, int addressFamily, int tableClass, uint reserved);
+
+        [DllImport("iphlpapi.dll", ExactSpelling = true)]
+        private static extern uint SetTcpEntry(ref MIB_TCPROW row);
+
+        public static int ConvertNetworkPortToHost(uint networkPort)
+        {
+            return (int)(((networkPort & 0xFF) << 8) | ((networkPort >> 8) & 0xFF));
+        }
+
+        public static int CloseActiveTcpConnectionsOnPort(int port)
+        {
+            if (port < 1 || port > 65535) return 0;
+            int closed = 0;
+            IntPtr table = IntPtr.Zero;
+            try
+            {
+                int size = 0;
+                uint status = GetExtendedTcpTable(IntPtr.Zero, ref size, false, 2, 5, 0);
+                // The table can grow between the size query and the read.
+                for (int attempt = 0; attempt < 3 && status == 122; attempt++)
+                {
+                    if (table != IntPtr.Zero) Marshal.FreeHGlobal(table);
+                    table = IntPtr.Zero;
+                    if (size < sizeof(uint)) return closed;
+                    int allocatedSize = size;
+                    table = Marshal.AllocHGlobal(allocatedSize);
+                    status = GetExtendedTcpTable(table, ref size, false, 2, 5, 0);
+                    if (status != 0) continue;
+                    int count = Marshal.ReadInt32(table);
+                    int rowSize = Marshal.SizeOf(typeof(MIB_TCPROW_OWNER_PID));
+                    if (count < 0 || count > (allocatedSize - sizeof(uint)) / rowSize) return closed;
+                    for (int i = 0; i < count; i++)
+                    {
+                        var entry = (MIB_TCPROW_OWNER_PID)Marshal.PtrToStructure(
+                            IntPtr.Add(table, sizeof(uint) + i * rowSize), typeof(MIB_TCPROW_OWNER_PID));
+                        if (entry.dwState == 2 || ConvertNetworkPortToHost(entry.dwLocalPort) != port) continue;
+                        // Preserve the native network-order endpoints; only change the state.
+                        var row = new MIB_TCPROW
+                        {
+                            dwState = 12,
+                            dwLocalAddr = entry.dwLocalAddr,
+                            dwLocalPort = entry.dwLocalPort,
+                            dwRemoteAddr = entry.dwRemoteAddr,
+                            dwRemotePort = entry.dwRemotePort
+                        };
+                        if (SetTcpEntry(ref row) == 0) closed++;
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (table != IntPtr.Zero) Marshal.FreeHGlobal(table);
+            }
+            return closed;
+        }
+
         public class ActivePortConnectionInfo
         {
             public int Port { get; set; }

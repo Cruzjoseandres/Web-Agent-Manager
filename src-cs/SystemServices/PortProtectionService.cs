@@ -149,6 +149,108 @@ namespace WebAgentManagerApp
             return "/d /v:off /s /c \"" + string.Join(" & ", commands) + "\"";
         }
 
+        public static string BuildElevatedWorkerArguments(int failedPort, IList<int> protectedPorts)
+        {
+            if (failedPort < 1 || failedPort > 65535)
+                throw new ArgumentOutOfRangeException("failedPort");
+            if (protectedPorts == null) throw new ArgumentNullException("protectedPorts");
+            var ports = new SortedSet<int> { failedPort };
+            foreach (int port in protectedPorts)
+            {
+                if (port < 1 || port > 65535) throw new ArgumentOutOfRangeException("protectedPorts");
+                ports.Add(port);
+            }
+            var tokens = new List<string>();
+            foreach (int port in ports) tokens.Add(port.ToString(CultureInfo.InvariantCulture));
+            return "--repair-ports " + failedPort.ToString(CultureInfo.InvariantCulture) + " " + string.Join(",", tokens);
+        }
+
+        public static bool TryParseElevatedWorkerArguments(string[] args, out int failedPort, out IList<int> protectedPorts)
+        {
+            failedPort = 0;
+            protectedPorts = new List<int>().AsReadOnly();
+            int parsedFailedPort;
+            if (args == null || args.Length != 3
+                || !string.Equals(args[0], "--repair-ports", StringComparison.OrdinalIgnoreCase)
+                || !TryParseWorkerPort(args[1], out parsedFailedPort) || string.IsNullOrEmpty(args[2])) return false;
+            var ports = new SortedSet<int>();
+            foreach (string token in args[2].Split(','))
+            {
+                int port;
+                if (!TryParseWorkerPort(token, out port)) return false;
+                ports.Add(port);
+            }
+            // The failed port must also be protected against immediate reallocation.
+            if (!ports.Contains(parsedFailedPort)) return false;
+            failedPort = parsedFailedPort;
+            protectedPorts = new List<int>(ports).AsReadOnly();
+            return true;
+        }
+
+        private static bool TryParseWorkerPort(string token, out int port)
+        {
+            port = 0;
+            return token != null && Regex.IsMatch(token, @"\A[0-9]+\z") && TryParsePort(token, out port);
+        }
+
+        public static int RunElevatedRepairWorker(string[] args)
+        {
+            int failedPort;
+            IList<int> ports;
+            if (!TryParseElevatedWorkerArguments(args, out failedPort, out ports)) return 1;
+            var alreadyExcludedPorts = GetExistingManagedExcludedPorts();
+            try
+            {
+                RunHiddenProtectionCommand(StopWinNat);
+                int startPort;
+                int numberOfPorts;
+                if (ComputeDynamicPortRange(ports, out startPort, out numberOfPorts))
+                    RunHiddenProtectionCommand(SetDynamicRangePrefix + startPort.ToString(CultureInfo.InvariantCulture)
+                        + " numberofports=" + numberOfPorts.ToString(CultureInfo.InvariantCulture) + " store=persistent");
+
+                for (int attempt = 0; attempt <= 3; attempt++)
+                {
+                    PortProcessHelper.CloseActiveTcpConnectionsOnPort(failedPort);
+                    int error;
+                    if (PortProcessHelper.CanBindLocalPort(failedPort, out error)) break;
+                    if (attempt < 3) System.Threading.Thread.Sleep(250);
+                }
+
+                foreach (int port in ports)
+                    if (!alreadyExcludedPorts.Contains(port))
+                        RunHiddenProtectionCommand(AddExclusion + port.ToString(CultureInfo.InvariantCulture) + ExclusionSuffix);
+            }
+            catch { }
+            finally
+            {
+                RunHiddenProtectionCommand(StartWinNat);
+            }
+            int socketError;
+            return PortProcessHelper.CanBindLocalPort(failedPort, out socketError) ? 0 : 1;
+        }
+
+        private static int RunHiddenProtectionCommand(string command)
+        {
+            try
+            {
+                if (!IsProtectionCommand(command)) return 1;
+                int separator = command.IndexOf(' ');
+                using (var process = Process.Start(new ProcessStartInfo
+                {
+                    FileName = Path.Combine(Environment.SystemDirectory, command.Substring(0, separator) + ".exe"),
+                    Arguments = command.Substring(separator + 1),
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }))
+                {
+                    if (process == null) return 1;
+                    process.WaitForExit();
+                    return process.ExitCode;
+                }
+            }
+            catch { return 1; }
+        }
+
         public static PortProtectionResult RepairAndProtectPorts(int failedPort, string configFilePath)
         {
             return RepairAndProtectPorts(failedPort, CollectProtectedPorts(failedPort, configFilePath));
@@ -231,7 +333,7 @@ namespace WebAgentManagerApp
                 int exitCode;
                 try
                 {
-                    exitCode = RunElevatedRepair(result.Commands);
+                    exitCode = RunElevatedRepair(failedPort, ports, result.Commands);
                 }
                 catch (Win32Exception ex)
                 {
@@ -256,24 +358,25 @@ namespace WebAgentManagerApp
                 result.CanBindAfterRepair = PortProcessHelper.CanBindLocalPort(failedPort, out socketErrorCode);
                 result.SocketErrorCode = socketErrorCode;
                 bool scriptCompleted = exitCode >= RepairExitCodeBase && exitCode <= RepairExitCodeBase + 3;
+                // The executable worker's exit code reports bind availability only.
+                // Only the legacy fallback provides per-command status bits.
                 result.ConfiguredDynamicRange = scriptCompleted && hasDynamicRange
                     && (exitCode & DynamicRangeFailure) == 0;
                 result.Success = result.CanBindAfterRepair;
                 if (result.CanBindAfterRepair)
-                    result.Message = "Se protegieron los puertos y el puerto " + failedPort + " está disponible.";
+                    result.Message = "La reparación terminó y el puerto " + failedPort + " está disponible.";
                 else
                 {
                     result.BlockingConnections = PortProcessHelper.GetActiveConnectionsOnPort(failedPort).AsReadOnly();
                     result.Message = "El puerto " + failedPort + " sigue sin estar disponible (error " + socketErrorCode + ").";
                     foreach (var connection in result.BlockingConnections)
                     {
-                        if (!string.Equals(connection.State, "ESTABLISHED", StringComparison.OrdinalIgnoreCase)) continue;
                         result.Message = "El proceso " + connection.ProcessName + " (PID " + connection.Pid
-                            + ") mantiene una conexión temporal ESTABLISHED en el puerto " + failedPort + ". "
+                            + ") mantiene o vuelve a abrir una conexión " + connection.State + " en el puerto " + failedPort + ". "
                             + (result.ConfiguredDynamicRange
                                 ? "El rango dinámico ya se movió a " + result.DynamicRangeStart + "+ para que no vuelva a ocurrir. "
                                 : "No se pudo confirmar el cambio del rango dinámico. ")
-                            + "Al cerrarse esa conexión o reiniciar, el puerto quedará libre.";
+                            + "La reparación no pudo liberar el puerto; revise el proceso indicado.";
                         break;
                     }
                 }
@@ -281,7 +384,29 @@ namespace WebAgentManagerApp
             return result;
         }
 
-        private static int RunElevatedRepair(IList<string> commands)
+        private static int RunElevatedRepair(int failedPort, IList<int> ports, IList<string> commands)
+        {
+            string executable;
+            using (var current = Process.GetCurrentProcess())
+                executable = current.MainModule.FileName;
+            if (!string.Equals(Path.GetFileName(executable), "WebAgentManager.exe", StringComparison.OrdinalIgnoreCase))
+                return RunElevatedRepairFallback(commands);
+            using (var process = Process.Start(new ProcessStartInfo
+            {
+                FileName = executable,
+                Arguments = BuildElevatedWorkerArguments(failedPort, ports),
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden
+            }))
+            {
+                if (process == null) throw new IOException("Windows no devolvió el proceso de reparación.");
+                process.WaitForExit();
+                return process.ExitCode;
+            }
+        }
+
+        private static int RunElevatedRepairFallback(IList<string> commands)
         {
             // A batch file handles plans larger than cmd.exe's command-line limit.
             string scriptPath = Path.Combine(Path.GetTempPath(), "WebAgentPortRepair-" + Guid.NewGuid().ToString("N") + ".cmd");
@@ -312,7 +437,8 @@ namespace WebAgentManagerApp
                     Arguments = "/d /v:off /s /c \"\"" + scriptPath + "\"\"",
                     WorkingDirectory = systemDirectory,
                     UseShellExecute = true,
-                    Verb = "runas"
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden
                 }))
                 {
                     if (process == null)

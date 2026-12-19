@@ -19,6 +19,102 @@ namespace WebAgentManagerApp.Tests
             run("ValidatesDynamicRangeCommands", ValidatesDynamicRangeCommands);
             run("RejectsUnexpectedShellCommands", RejectsUnexpectedShellCommands);
             run("RejectsInvalidFailedPortBeforeElevation", RejectsInvalidFailedPortBeforeElevation);
+            run("ConvertsNetworkPortsToHost", ConvertsNetworkPortsToHost);
+            run("BuildsAndParsesElevatedWorkerArguments", BuildsAndParsesElevatedWorkerArguments);
+            run("RejectsInvalidElevatedWorkerBuildPorts", RejectsInvalidElevatedWorkerBuildPorts);
+            run("RejectsInvalidElevatedWorkerArguments", RejectsInvalidElevatedWorkerArguments);
+            run("RejectsElevatedWorkerArgumentInjection", RejectsElevatedWorkerArgumentInjection);
+            run("RejectsInvalidPortsWithoutNativeRepair", RejectsInvalidPortsWithoutNativeRepair);
+        }
+
+        private static void ConvertsNetworkPortsToHost()
+        {
+            // Literal DWORD values as read from the native table on Windows.
+            AssertSequence(new[] { 55141, 80, 1, 65535, 0 }, new[]
+            {
+                PortProcessHelper.ConvertNetworkPortToHost(0x65D7),
+                PortProcessHelper.ConvertNetworkPortToHost(0x5000),
+                PortProcessHelper.ConvertNetworkPortToHost(0x0100),
+                PortProcessHelper.ConvertNetworkPortToHost(0xFFFF),
+                PortProcessHelper.ConvertNetworkPortToHost(0)
+            });
+        }
+
+        private static void BuildsAndParsesElevatedWorkerArguments()
+        {
+            string arguments = PortProtectionService.BuildElevatedWorkerArguments(55141, new[] { 65535, 80, 1, 80 });
+            if (arguments != "--repair-ports 55141 1,80,55141,65535")
+                throw new InvalidOperationException("Unexpected worker arguments: " + arguments);
+            int failedPort;
+            IList<int> ports;
+            if (!PortProtectionService.TryParseElevatedWorkerArguments(arguments.Split(' '), out failedPort, out ports)
+                || failedPort != 55141) throw new InvalidOperationException("Worker arguments did not round trip.");
+            AssertSequence(new[] { 1, 80, 55141, 65535 }, ports);
+            if (!PortProtectionService.TryParseElevatedWorkerArguments(new[] { "--REPAIR-PORTS", "80", "80,1,80" }, out failedPort, out ports))
+                throw new InvalidOperationException("Case-insensitive switch or duplicate ports rejected.");
+            AssertSequence(new[] { 1, 80 }, ports);
+            if (PortProtectionService.BuildElevatedWorkerArguments(80, new int[0]) != "--repair-ports 80 80")
+                throw new InvalidOperationException("Failed port must always be protected.");
+        }
+
+        private static void RejectsInvalidElevatedWorkerBuildPorts()
+        {
+            foreach (int port in new[] { int.MinValue, -1, 0, 65536, int.MaxValue })
+            {
+                AssertArgumentRejected(delegate { PortProtectionService.BuildElevatedWorkerArguments(port, new[] { 80 }); });
+                AssertArgumentRejected(delegate { PortProtectionService.BuildElevatedWorkerArguments(80, new[] { port }); });
+            }
+            AssertArgumentRejected(delegate { PortProtectionService.BuildElevatedWorkerArguments(80, null); });
+        }
+
+        private static void AssertArgumentRejected(Action action)
+        {
+            try { action(); }
+            catch (ArgumentException) { return; }
+            throw new InvalidOperationException("Invalid argument accepted.");
+        }
+
+        private static void AssertWorkerRejected(string[] args)
+        {
+            int failedPort;
+            IList<int> ports;
+            if (PortProtectionService.TryParseElevatedWorkerArguments(args, out failedPort, out ports)
+                || failedPort != 0 || ports == null || ports.Count != 0)
+                throw new InvalidOperationException("Invalid worker arguments accepted or partial result exposed.");
+        }
+
+        private static void RejectsInvalidElevatedWorkerArguments()
+        {
+            AssertWorkerRejected(null);
+            AssertWorkerRejected(new string[0]);
+            AssertWorkerRejected(new[] { "--repair-ports", "80" });
+            AssertWorkerRejected(new[] { "--repair-ports", "80", "80", "extra" });
+            AssertWorkerRejected(new[] { "--other", "80", "80" });
+            AssertWorkerRejected(new[] { "--repair-ports", "80", "81" });
+            foreach (string token in new[] { null, "", "0", "-1", "65536", "999999999999999999", "+80", " 80", "80 ", "80\0" })
+            {
+                AssertWorkerRejected(new[] { "--repair-ports", token, "80" });
+                AssertWorkerRejected(new[] { "--repair-ports", "80", token });
+            }
+            foreach (string ports in new[] { ",80", "80,", "80,,81", "80,0", "80,65536", "80,null" })
+                AssertWorkerRejected(new[] { "--repair-ports", "80", ports });
+        }
+
+        private static void RejectsElevatedWorkerArgumentInjection()
+        {
+            foreach (string token in new[] { "80 & whoami", "80|whoami", "80;whoami", "80\n", "80\r\n", "\"80\"", "%PATH%", "$(whoami)", "80,81 & whoami" })
+            {
+                AssertWorkerRejected(new[] { "--repair-ports", token, "80" });
+                AssertWorkerRejected(new[] { "--repair-ports", "80", token });
+            }
+        }
+
+        private static void RejectsInvalidPortsWithoutNativeRepair()
+        {
+            if (PortProtectionService.RunElevatedRepairWorker(new[] { "--repair-ports", "80&whoami", "80" }) == 0
+                || PortProcessHelper.CloseActiveTcpConnectionsOnPort(0) != 0
+                || PortProcessHelper.CloseActiveTcpConnectionsOnPort(65536) != 0)
+                throw new InvalidOperationException("Invalid repair request accepted.");
         }
 
         private static void CollectsValidPortsFromClientsAndJson()

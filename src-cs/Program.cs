@@ -25,6 +25,12 @@ namespace WebAgentManagerApp
                 return;
             }
 
+            if (args != null && args.Length >= 2 && string.Equals(args[0], "--repair-ports", StringComparison.OrdinalIgnoreCase))
+            {
+                Environment.ExitCode = PortProtectionService.RunElevatedRepairWorker(args);
+                return;
+            }
+
             try
             {
                 Application app = new Application();
